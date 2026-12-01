@@ -249,3 +249,77 @@ async def test_orchestrator_auto_replan_splits_failed_task(tmp_path: Path) -> No
     assert orch.task_queue.get_task("t1_part1") is not None
     assert orch.task_queue.get_task("t1_part2") is not None
     assert orch.task_queue.get_task("t1_part2").depends_on == ["t1_part1"]
+
+
+def test_approval_ignores_transient_pycache_and_ds_store(tmp_path: Path) -> None:
+    import json
+    import subprocess
+    from devswarm.approval import ApprovalManager
+    from devswarm.platform.worktrees import WorktreeManager
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=str(repo), check=True, capture_output=True)
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "-m", "init"],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+
+    swarm_dir = tmp_path / ".swarm"
+    run_id = "run_approve_test"
+    run_dir = swarm_dir / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({"run_id": run_id, "goal": "Test feature", "target_repo": str(repo)}),
+        encoding="utf-8",
+    )
+
+    wm = WorktreeManager(repo_path=repo, run_id=run_id, swarm_dir=swarm_dir)
+    wm.setup_integration_branch()
+    session = wm.create_task_worktree("t1")
+    (session.worktree_path / "app.py").write_text("x = 2\n", encoding="utf-8")
+    wm.commit_changes("t1", "Update x")
+    wm.merge_task_branch("t1")
+    wm.remove_worktree("t1")
+
+    # Simulate transient untracked files created during final quality gates
+    (repo / "__pycache__").mkdir()
+    (repo / "__pycache__" / "app.cpython-313.pyc").write_bytes(b"pyc")
+    (repo / ".DS_Store").write_text("junk", encoding="utf-8")
+
+    mgr = ApprovalManager(swarm_dir=swarm_dir, repo_path=repo)
+    assert mgr.approve_run(run_id=run_id, force=False) is True
+    assert "x = 2" in (repo / "app.py").read_text(encoding="utf-8")
+
+
+def test_dashboard_data_provider_lists_runs_and_details(tmp_path: Path) -> None:
+    import json
+    from devswarm.dashboard import DashboardDataProvider
+
+    swarm_dir = tmp_path / ".swarm"
+    run_dir = swarm_dir / "runs" / "run_ui_1"
+    (run_dir / "artifacts").mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({"run_id": "run_ui_1", "goal": "Build UI", "model": "DeepSeek"}),
+        encoding="utf-8",
+    )
+    (run_dir / "PR.md").write_text("# PR", encoding="utf-8")
+
+    q = TaskQueue(run_dir / "tasks.db")
+    q.add_tasks([SwarmTask(id="t1", title="Task 1", role="frontend", description="UI")])
+
+    provider = DashboardDataProvider(swarm_dir=swarm_dir)
+    runs = provider.list_runs()
+    assert len(runs) == 1
+    assert runs[0]["run_id"] == "run_ui_1"
+    assert runs[0]["has_pr"] is True
+
+    detail = provider.get_run_detail("run_ui_1")
+    assert detail is not None
+    assert detail["pr_md"] == "# PR"
+    assert len(detail["tasks"]) == 1

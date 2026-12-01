@@ -96,20 +96,45 @@ class ApprovalManager:
         if branch_check.returncode != 0:
             raise ApprovalError(f"Integration branch '{integration_branch}' does not exist in {repo_dir}")
 
-        # 2. Checkout default branch and ensure clean
+        # 2. Checkout default branch and ensure clean (ignoring transient cache/OS files)
         status_check = git_cmd(["status", "--porcelain"])
         if status_check.stdout.strip():
-            if not force:
-                changes = status_check.stdout.strip()
-                raise ApprovalError(
-                    f"Target repository '{repo_dir}' has uncommitted changes:\n"
-                    f"{changes}\n\n"
-                    f"👉 To proceed:\n"
-                    f"   1. Stash or commit in target repo: cd {repo_dir} && git stash\n"
-                    f"   2. OR re-run with --force to auto-stash and merge:\n"
-                    f"      python main.py approve --run-id {target_id} --force"
+            lines = [ln for ln in status_check.stdout.splitlines() if ln.strip()]
+            non_transient: list[str] = []
+            transient_paths: list[str] = []
+            for ln in lines:
+                code = ln[:2]
+                rel = ln[3:].strip()
+                is_transient = (
+                    code == "??"
+                    and (
+                        "__pycache__" in rel
+                        or rel.endswith(".pyc")
+                        or ".pytest_cache" in rel
+                        or ".ruff_cache" in rel
+                        or rel.endswith(".DS_Store")
+                    )
                 )
-            else:
+                if is_transient:
+                    transient_paths.append(rel)
+                else:
+                    non_transient.append(ln)
+
+            if transient_paths:
+                for tp in transient_paths:
+                    git_cmd(["clean", "-fd", "--", tp])
+
+            if non_transient:
+                if not force:
+                    changes = "\n".join(non_transient)
+                    raise ApprovalError(
+                        f"Target repository '{repo_dir}' has uncommitted changes:\n"
+                        f"{changes}\n\n"
+                        f"👉 To proceed:\n"
+                        f"   1. Stash or commit in target repo: cd {repo_dir} && git stash\n"
+                        f"   2. OR re-run with --force to auto-stash and merge:\n"
+                        f"      python main.py approve --run-id {target_id} --force"
+                    )
                 logger.warning("Forcing approval: auto-stashing uncommitted changes in %s", repo_dir)
                 git_cmd(["stash", "save", "-u", f"devswarm-pre-approval-{target_id}"])
 

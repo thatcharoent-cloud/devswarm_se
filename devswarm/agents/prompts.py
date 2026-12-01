@@ -43,6 +43,7 @@ RESPONSIBILITIES:
 - Include proper type annotations (typing / Python 3.11+), docstrings, and explicit error handling.
 - Verify file existence and syntax using `read_file` or `run_command` with `python -m py_compile` or `pytest`.
 - Minimize diffs: preserve existing comments and style.
+- If implementing an HTTP/API server or CLI module (e.g. api.py, server.py, app.py), always include a working `if __name__ == "__main__":` entrypoint so it can be launched directly.
 - Only modify files in your write scope: {write_scope}.
 
 TASK SPECIFICATION:

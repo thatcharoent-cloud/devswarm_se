@@ -125,6 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub_cost.add_argument("--goal", default="Software engineering feature", help="Goal to estimate for.")
     sub_cost.add_argument("goal_pos", nargs="?", default=None, help="Positional goal string.")
 
+    # Subcommand: ui (Web Dashboard)
+    sub_ui = subparsers.add_parser("ui", help="Launch local Web UI dashboard for runs, tasks, and PR approvals.")
+    sub_ui.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    sub_ui.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")
+
     # Core Execution Arguments (when no subcommand is invoked)
     p.add_argument("goal_pos", nargs="?", default=None, help="Software engineering goal (positional alternative to --goal).")
     p.add_argument("--repo", default=".", help="Target repository directory path (default: current directory).")
@@ -207,6 +212,11 @@ async def async_main(args: argparse.Namespace) -> int:
         else:
             print(f"❌ Failed building image (exit code {res.returncode})", file=sys.stderr)
             return res.returncode
+
+    if args.subcommand == "ui":
+        from devswarm.dashboard import run_dashboard
+        run_dashboard(swarm_dir=".swarm", host=args.host, port=args.port)
+        return 0
 
     if args.subcommand == "status":
         swarm_runs = Path(".swarm/runs")
