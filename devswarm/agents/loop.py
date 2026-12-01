@@ -82,6 +82,7 @@ async def run_agent_loop(
     num_predict: int = 2048,
     max_files: int = 2,
     throughput_guard: ThroughputGuard | None = None,
+    research_manager: Any = None,
 ) -> TaskExecutionResult:
     """Execute specialist agent tool loop to fulfill a task."""
     effective_model = model or role_spec.model or "qwen3.5:9b"
@@ -191,6 +192,12 @@ async def run_agent_loop(
             },
             cmd_tool.execute,
         )
+
+    if research_manager is not None and (
+        role_spec.search_enabled
+        or any(t in role_spec.allowed_tools for t in ("web_search", "fetch_page", "search_docs"))
+    ):
+        registry.register_research_tools(research_manager)
 
     # Terminal state flags
     is_finished = False

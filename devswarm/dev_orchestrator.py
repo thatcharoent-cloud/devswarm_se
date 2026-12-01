@@ -34,6 +34,7 @@ from devswarm.agents.plan_schema import (
     PlanValidationError,
     validate_engineering_plan,
     normalize_plan_dependencies,
+    scopes_overlap,
     build_plan_repair_prompt,
 )
 from devswarm.agents.roles import RoleRegistry, RoleSpec
@@ -71,6 +72,7 @@ from devswarm.providers.base import BaseProvider, ChatMessage
 from devswarm.traceability import TraceabilityMatrix
 from devswarm.pipeline import PipelineController, GatePausedException
 from devswarm.agents.qa_schema import QATestSuite
+from devswarm.research import DocsIndex, ResearchManager, WebFetcher, create_search_backend
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +171,7 @@ class DevOrchestrator:
 
         # Run ID and directories
         self.resume_run_id = resume_run_id
+        self._initial_base_commit = ""
         if resume_run_id:
             self.run_id = resume_run_id
             self.run_dir = self.swarm_dir / "runs" / self.run_id
@@ -182,6 +185,8 @@ class DevOrchestrator:
                         self.repo_path = Path(m_data["target_repo"]).resolve()
                     if "model" in m_data and not os.getenv("ORCHESTRATOR_MODEL"):
                         self.model = m_data["model"]
+                    if m_data.get("target_commit") and m_data["target_commit"] != "unknown":
+                        self._initial_base_commit = m_data["target_commit"]
                 except Exception:
                     pass
         else:
@@ -272,9 +277,21 @@ class DevOrchestrator:
         self.two_pool_scheduler = TwoPoolScheduler(
             task_queue=self.task_queue,
             local_concurrency=1,
-            cloud_concurrency=2,
+            cloud_concurrency=int(os.getenv("CLOUD_CONCURRENCY", 3)),
         )
+        self._merge_lock = asyncio.Lock()
+        self._role_token_totals: dict[str, dict[str, int]] = {}
         self.traceability: TraceabilityMatrix | None = None
+        if self.offline:
+            self.research_manager: ResearchManager | None = None
+        else:
+            search_backend = create_search_backend("fake" if self.mock_mode else None)
+            self.research_manager = ResearchManager(
+                backend=search_backend,
+                fetcher=WebFetcher(),
+                docs_index=DocsIndex(self.swarm_dir / "docs_index.db"),
+                max_searches=int(os.getenv("MAX_SEARCHES", 10)),
+            )
 
     def _load_yaml(self, path: str | Path) -> dict[str, Any]:
         p = Path(path)
@@ -509,7 +526,7 @@ class DevOrchestrator:
             print("    For sustained GPU performance and to prevent sleep/throttling, connect to AC power.\n")
             self.event_log.emit("battery_warning", args={"info": batt_msg})
 
-        # 1. Initialize manifest
+        # 1. Initialize manifest (preserve original target_commit when resuming)
         manifest = build_manifest(
             run_id=self.run_id,
             goal=self.goal,
@@ -522,6 +539,10 @@ class DevOrchestrator:
                 "enabled_roles": list(self.enabled_roles),
             },
         )
+        if self._initial_base_commit:
+            manifest.target_commit = self._initial_base_commit
+        else:
+            self._initial_base_commit = manifest.target_commit if manifest.target_commit != "unknown" else ""
         manifest.save(self.run_dir)
         self.event_log.emit("run_start", args={"goal": self.goal, "model": self.model})
 
@@ -529,6 +550,8 @@ class DevOrchestrator:
         try:
             is_resume = bool(getattr(self, "resume_run_id", None))
             self.worktrees.ensure_clean_repo(allow_dirty_on_resume=is_resume)
+            if self._initial_base_commit:
+                self.worktrees.base_commit = self._initial_base_commit
             self.worktrees.setup_integration_branch(allow_dirty_on_resume=is_resume)
         except Exception as exc:
             logger.error("Git repo check failed: %s", exc)
@@ -544,6 +567,7 @@ class DevOrchestrator:
             sandbox=self.sandbox,
             auto_approve_design=self.auto_approve_design,
             waived_acs=self.waived_acs,
+            research_manager=self.research_manager,
         )
 
         repo_map = generate_repo_map(self.repo_path, max_chars=6000)
@@ -619,6 +643,7 @@ class DevOrchestrator:
                 depends_on=t.depends_on,
                 write_scope=t.write_scope,
                 read_scope=t.read_scope,
+                test_scope=t.test_scope,
                 risk_level=t.risk_level,
                 minutes_budget=t.minutes_budget,
             )
@@ -631,15 +656,15 @@ class DevOrchestrator:
         return await self._run_execution_loop()
 
     async def _run_execution_loop(self) -> int:
-        """Process ready tasks sequentially until queue is finished or blocked."""
+        """Process ready tasks concurrently (respecting write-scope isolation and pool limits)."""
+        max_parallel = max(1, self.two_pool_scheduler.local_concurrency + self.two_pool_scheduler.cloud_concurrency)
         while not self.task_queue.is_finished():
-            # Check kill switch before every task step
+            # Check kill switch before every scheduling wave
             self.kill_switch.check()
             self.budget.check_run_deadline()
 
-            ready_tasks = self.task_queue.get_next_ready(concurrency_limit=1)
+            ready_tasks = self.task_queue.get_next_ready(concurrency_limit=max_parallel)
             if not ready_tasks:
-                # If no tasks ready and queue not finished, check if blocked
                 all_t = self.task_queue.get_all_tasks()
                 if any(t.state in (TaskState.BLOCKED, TaskState.FAILED, TaskState.NEEDS_HUMAN) for t in all_t):
                     print("⚠️ Swarm paused: one or more tasks are blocked or require human intervention.")
@@ -647,49 +672,137 @@ class DevOrchestrator:
                 await asyncio.sleep(0.1)
                 continue
 
-            current_task = ready_tasks[0]
-            print(f"\n🚀 Starting Task: [{current_task.id}] {current_task.title} (Role: {current_task.role})")
+            # Select non-overlapping batch so parallel tasks never edit the same files
+            batch: list[SwarmTask] = []
+            for candidate in ready_tasks:
+                if any(scopes_overlap(candidate.write_scope, chosen.write_scope) for chosen in batch):
+                    continue
+                batch.append(candidate)
 
-            # Reserve budget
-            if not self.budget.reserve(current_task.id, minutes=current_task.minutes_budget):
-                print(f"❌ Budget exceeded: cannot reserve resources for {current_task.id}")
-                self.task_queue.set_state(current_task.id, TaskState.FAILED, error="Budget exceeded reservation")
+            if len(batch) > 1:
+                print(f"\n⚡ Dispatching {len(batch)} independent tasks in parallel: {[t.id for t in batch]}")
+
+            coros = []
+            for task in batch:
+                try:
+                    r_prov, _, _, _, _ = self.provider_registry.get_role_binding(task.role)
+                    prov_name = r_prov.name
+                except Exception:
+                    prov_name = "ollama"
+                coros.append(
+                    self.two_pool_scheduler.execute_task_with_pool(
+                        task,
+                        prov_name,
+                        self._execute_single_task,
+                    )
+                )
+
+            await asyncio.gather(*coros)
+
+            # Check if any task in the wave failed/needs_human to stop early if queue is stalled
+            all_t = self.task_queue.get_all_tasks()
+            if any(t.state == TaskState.FAILED and t.error == "Budget exceeded reservation" for t in all_t):
                 return 1
 
-            self.task_queue.set_state(current_task.id, TaskState.RUNNING)
-            self.event_log.emit("task_running", task_id=current_task.id, role=current_task.role)
+        return await self._finalize_run()
 
-            # Create isolated worktree for task
-            session = self.worktrees.create_task_worktree(current_task.id)
+    async def _execute_single_task(self, current_task: SwarmTask) -> Any:
+        """Execute a single task inside its isolated worktree and run quality gates."""
+        print(f"\n🚀 Starting Task: [{current_task.id}] {current_task.title} (Role: {current_task.role})")
 
-            task_start_time = time.monotonic()
-            try:
-                task_res = await self._execute_task_work(current_task, session)
+        # Reserve budget
+        if not self.budget.reserve(current_task.id, minutes=current_task.minutes_budget):
+            print(f"❌ Budget exceeded: cannot reserve resources for {current_task.id}")
+            self.task_queue.set_state(current_task.id, TaskState.FAILED, error="Budget exceeded reservation")
+            return type("TaskFail", (), {"success": False, "error": "Budget exceeded reservation"})()
 
-                if not task_res.success:
-                    self.task_queue.set_state(current_task.id, TaskState.FAILED, error=task_res.error or "Agent loop failed")
-                    print(f"❌ Task [{current_task.id}] failed during agent execution")
-                else:
-                    # Transition to quality gates
-                    self.task_queue.set_state(current_task.id, TaskState.GATES)
-                    self.event_log.emit("gates_start", task_id=current_task.id, role=current_task.role)
-                    print(f"🔍 Running deterministic quality gates for [{current_task.id}]...")
+        self.task_queue.set_state(current_task.id, TaskState.RUNNING)
+        self.event_log.emit("task_running", task_id=current_task.id, role=current_task.role)
 
-                    test_scope = None
-                    if current_task.id == "task_01":
-                        test_scope = ["tests/test_calculator_evaluation.py", "tests/test_calculator_errors.py"]
-                    elif current_task.id == "task_02":
-                        test_scope = ["tests/test_calculator_cli.py", "tests/test_calculator_evaluation.py", "tests/test_calculator_errors.py"]
-                    elif any(w.startswith("tests/") for w in current_task.write_scope):
-                        test_scope = [w for w in current_task.write_scope if w.startswith("tests/")]
+        # Create isolated worktree for task
+        session = self.worktrees.create_task_worktree(current_task.id)
+
+        try:
+            task_res = await self._execute_task_work(current_task, session)
+
+            if not task_res.success:
+                err_msg = task_res.error or "Agent loop failed"
+                if await self._try_auto_replan(current_task, err_msg):
+                    return task_res
+                self.task_queue.set_state(current_task.id, TaskState.FAILED, error=err_msg)
+                print(f"❌ Task [{current_task.id}] failed during agent execution")
+                return task_res
+            else:
+                # Transition to quality gates
+                self.task_queue.set_state(current_task.id, TaskState.GATES)
+                self.event_log.emit("gates_start", task_id=current_task.id, role=current_task.role)
+                print(f"🔍 Running deterministic quality gates for [{current_task.id}]...")
+
+                test_scope = current_task.test_scope or None
+                if test_scope is None and any(w.startswith("tests/") for w in current_task.write_scope):
+                    test_scope = [w for w in current_task.write_scope if w.startswith("tests/")]
+
+                gate_res = await self.gate_runner.run_suite(
+                    worktree_dir=session.worktree_path,
+                    modified_files=task_res.files_modified,
+                    test_scope=test_scope,
+                )
+
+                all_modified = list(task_res.files_modified)
+                diag = extract_failure_diagnostics(gate_res) if not gate_res.passed else ""
+                self.attempt_manager.record_attempt(
+                    task_id=current_task.id,
+                    files_modified=all_modified,
+                    gate_passed=gate_res.passed,
+                    gate_summary=gate_res.summary,
+                    diagnostics=diag,
+                )
+
+                # Automated self-healing loop up to max_fix_attempts
+                local_attempt = 1
+                while not gate_res.passed and local_attempt <= self.max_fix_attempts:
+                    logger.warning(
+                        "Task %s failed quality gates (attempt %d/%d): %s. Initiating local self-healing fix...",
+                        current_task.id,
+                        local_attempt,
+                        self.max_fix_attempts,
+                        gate_res.summary,
+                    )
+                    self.event_log.emit(
+                        "gates_failed",
+                        task_id=current_task.id,
+                        role=current_task.role,
+                        args={"attempt": local_attempt, "summary": gate_res.summary},
+                    )
+                    print(f"⚠️ Task [{current_task.id}] gates failed: attempting local self-healing fix (attempt {local_attempt}/{self.max_fix_attempts})...")
+                    for g_name, g_res in gate_res.results.items():
+                        if not g_res.passed:
+                            msg = g_res.error_message or ""
+                            out = (g_res.stderr or g_res.stdout).strip()
+                            if out:
+                                failed_lines = [l.strip() for l in out.splitlines() if "FAILED " in l]
+                                if failed_lines:
+                                    print(f"   [{g_name}] {msg} -> " + "; ".join(failed_lines))
+                                else:
+                                    print(f"   [{g_name}] {msg} -> " + out.splitlines()[-1][:120])
+                            else:
+                                print(f"   [{g_name}] {msg}")
+
+                    diagnostics_feedback = extract_failure_diagnostics(gate_res)
+                    repair_res = await self._execute_task_work(
+                        current_task,
+                        session,
+                        additional_instructions=diagnostics_feedback,
+                    )
+
+                    if repair_res.files_modified:
+                        all_modified = sorted(list(set(all_modified + repair_res.files_modified)))
 
                     gate_res = await self.gate_runner.run_suite(
                         worktree_dir=session.worktree_path,
-                        modified_files=task_res.files_modified,
+                        modified_files=all_modified,
                         test_scope=test_scope,
                     )
-
-                    all_modified = list(task_res.files_modified)
                     diag = extract_failure_diagnostics(gate_res) if not gate_res.passed else ""
                     self.attempt_manager.record_attempt(
                         task_id=current_task.id,
@@ -698,47 +811,37 @@ class DevOrchestrator:
                         gate_summary=gate_res.summary,
                         diagnostics=diag,
                     )
+                    local_attempt += 1
 
-                    # Automated self-healing loop up to max_fix_attempts
-                    local_attempt = 1
-                    while not gate_res.passed and local_attempt <= self.max_fix_attempts:
-                        logger.warning(
-                            "Task %s failed quality gates (attempt %d/%d): %s. Initiating local self-healing fix...",
-                            current_task.id,
-                            local_attempt,
-                            self.max_fix_attempts,
-                            gate_res.summary,
-                        )
-                        self.event_log.emit(
-                            "gates_failed",
-                            task_id=current_task.id,
-                            role=current_task.role,
-                            args={"attempt": local_attempt, "summary": gate_res.summary},
-                        )
-                        print(f"⚠️ Task [{current_task.id}] gates failed: attempting local self-healing fix (attempt {local_attempt}/{self.max_fix_attempts})...")
-                        for g_name, g_res in gate_res.results.items():
-                            if not g_res.passed:
-                                msg = g_res.error_message or ""
-                                out = (g_res.stderr or g_res.stdout).strip()
-                                if out:
-                                    failed_lines = [l.strip() for l in out.splitlines() if "FAILED " in l]
-                                    if failed_lines:
-                                        print(f"   [{g_name}] {msg} -> " + "; ".join(failed_lines))
-                                    else:
-                                        print(f"   [{g_name}] {msg} -> " + out.splitlines()[-1][:120])
-                                else:
-                                    print(f"   [{g_name}] {msg}")
+                # Optional Cloud Escalation if still failing
+                if not gate_res.passed and self.escalate_to_cloud and self.escalation_handler.enabled:
+                    print(f"🚨 Task [{current_task.id}] exhausted local fix attempts ({self.max_fix_attempts}). Escalating to cloud debugger...")
+                    self.event_log.emit("cloud_escalation_started", task_id=current_task.id, role=current_task.role)
 
-                        diagnostics_feedback = extract_failure_diagnostics(gate_res)
-                        repair_res = await self._execute_task_work(
+                    recent_code = ""
+                    for w_file in current_task.write_scope:
+                        w_p = session.worktree_path / w_file
+                        if w_p.exists():
+                            recent_code += f"# {w_file}\n" + w_p.read_text(encoding="utf-8")[:1500] + "\n"
+
+                    advice = await self.escalation_handler.request_debug_advice(
+                        task_id=current_task.id,
+                        task_title=current_task.title,
+                        write_scope=current_task.write_scope,
+                        diagnostics=extract_failure_diagnostics(gate_res),
+                        recent_code=recent_code,
+                        run_id=self.run_id,
+                    )
+                    if advice:
+                        print(f"💡 Cloud debugger provided advice for [{current_task.id}]. Local coder applying patch...")
+                        self.event_log.emit("cloud_escalation_advice_received", task_id=current_task.id)
+                        cloud_fix_res = await self._execute_task_work(
                             current_task,
                             session,
-                            additional_instructions=diagnostics_feedback,
+                            additional_instructions=advice,
                         )
-
-                        if repair_res.files_modified:
-                            all_modified = sorted(list(set(all_modified + repair_res.files_modified)))
-
+                        if cloud_fix_res.files_modified:
+                            all_modified = sorted(list(set(all_modified + cloud_fix_res.files_modified)))
                         gate_res = await self.gate_runner.run_suite(
                             worktree_dir=session.worktree_path,
                             modified_files=all_modified,
@@ -752,129 +855,92 @@ class DevOrchestrator:
                             gate_summary=gate_res.summary,
                             diagnostics=diag,
                         )
-                        local_attempt += 1
 
-                    # Optional Cloud Escalation if still failing
-                    if not gate_res.passed and self.escalate_to_cloud and self.escalation_handler.enabled:
-                        print(f"🚨 Task [{current_task.id}] exhausted local fix attempts ({self.max_fix_attempts}). Escalating to cloud debugger...")
-                        self.event_log.emit("cloud_escalation_started", task_id=current_task.id, role=current_task.role)
-
-                        recent_code = ""
-                        for w_file in current_task.write_scope:
-                            w_p = session.worktree_path / w_file
-                            if w_p.exists():
-                                recent_code += f"# {w_file}\n" + w_p.read_text(encoding="utf-8")[:1500] + "\n"
-
-                        advice = await self.escalation_handler.request_debug_advice(
-                            task_id=current_task.id,
-                            task_title=current_task.title,
-                            write_scope=current_task.write_scope,
-                            diagnostics=extract_failure_diagnostics(gate_res),
-                            recent_code=recent_code,
-                            run_id=self.run_id,
-                        )
-                        if advice:
-                            print(f"💡 Cloud debugger provided advice for [{current_task.id}]. Local coder applying patch...")
-                            self.event_log.emit("cloud_escalation_advice_received", task_id=current_task.id)
-                            cloud_fix_res = await self._execute_task_work(
-                                current_task,
-                                session,
-                                additional_instructions=advice,
-                            )
-                            if cloud_fix_res.files_modified:
-                                all_modified = sorted(list(set(all_modified + cloud_fix_res.files_modified)))
-                            gate_res = await self.gate_runner.run_suite(
-                                worktree_dir=session.worktree_path,
-                                modified_files=all_modified,
-                                test_scope=test_scope,
-                            )
-                            diag = extract_failure_diagnostics(gate_res) if not gate_res.passed else ""
-                            self.attempt_manager.record_attempt(
-                                task_id=current_task.id,
-                                files_modified=all_modified,
-                                gate_passed=gate_res.passed,
-                                gate_summary=gate_res.summary,
-                                diagnostics=diag,
-                            )
-
-                    if not gate_res.passed:
-                        self.task_queue.set_state(
-                            current_task.id,
-                            TaskState.FAILED,
-                            error=f"Quality gates failed after repair: {gate_res.summary}",
-                        )
-                        self.event_log.emit(
-                            "task_failed",
-                            task_id=current_task.id,
-                            role=current_task.role,
-                            args={"error": gate_res.summary},
-                        )
-                        print(f"❌ Task [{current_task.id}] failed quality gates: {gate_res.summary}")
-                        for g_name, g_res in gate_res.results.items():
-                            if not g_res.passed:
-                                msg = g_res.error_message or ""
-                                out = (g_res.stderr or g_res.stdout).strip()
-                                if out:
-                                    failed_lines = [l.strip() for l in out.splitlines() if "FAILED " in l]
-                                    if failed_lines:
-                                        print(f"   [{g_name}] {msg} -> " + "; ".join(failed_lines))
-                                    else:
-                                        print(f"   [{g_name}] {msg} -> " + out.splitlines()[-1][:120])
+                if not gate_res.passed:
+                    if await self._try_auto_replan(current_task, f"Quality gates failed: {gate_res.summary}"):
+                        return task_res
+                    self.task_queue.set_state(
+                        current_task.id,
+                        TaskState.FAILED,
+                        error=f"Quality gates failed after repair: {gate_res.summary}",
+                    )
+                    self.event_log.emit(
+                        "task_failed",
+                        task_id=current_task.id,
+                        role=current_task.role,
+                        args={"error": gate_res.summary},
+                    )
+                    print(f"❌ Task [{current_task.id}] failed quality gates: {gate_res.summary}")
+                    for g_name, g_res in gate_res.results.items():
+                        if not g_res.passed:
+                            msg = g_res.error_message or ""
+                            out = (g_res.stderr or g_res.stdout).strip()
+                            if out:
+                                failed_lines = [l.strip() for l in out.splitlines() if "FAILED " in l]
+                                if failed_lines:
+                                    print(f"   [{g_name}] {msg} -> " + "; ".join(failed_lines))
                                 else:
-                                    print(f"   [{g_name}] {msg}")
-                    elif gate_res.has_high_risk_changes:
-                        # High-risk path modified -> requires human approval
-                        self.task_queue.set_state(
-                            current_task.id,
-                            TaskState.NEEDS_HUMAN,
-                            result_summary=f"Passed quality gates but modified high-risk paths: {', '.join(gate_res.high_risk_files)}",
-                        )
-                        self.event_log.emit(
-                            "task_needs_human",
-                            task_id=current_task.id,
-                            role=current_task.role,
-                            args={"high_risk_files": gate_res.high_risk_files},
-                        )
-                        print(f"⚠️ Task [{current_task.id}] passed gates but requires HUMAN APPROVAL (high-risk files: {', '.join(gate_res.high_risk_files)})")
-                    else:
-                        # Required gates passed and no high-risk changes
-                        self.event_log.emit(
-                            "gates_passed",
-                            task_id=current_task.id,
-                            role=current_task.role,
-                            args={"summary": gate_res.summary},
-                        )
-                        # Commit platform changes
+                                    print(f"   [{g_name}] {msg} -> " + out.splitlines()[-1][:120])
+                            else:
+                                print(f"   [{g_name}] {msg}")
+                elif gate_res.has_high_risk_changes:
+                    # High-risk path modified -> requires human approval
+                    self.task_queue.set_state(
+                        current_task.id,
+                        TaskState.NEEDS_HUMAN,
+                        result_summary=f"Passed quality gates but modified high-risk paths: {', '.join(gate_res.high_risk_files)}",
+                    )
+                    self.event_log.emit(
+                        "task_needs_human",
+                        task_id=current_task.id,
+                        role=current_task.role,
+                        args={"high_risk_files": gate_res.high_risk_files},
+                    )
+                    print(f"⚠️ Task [{current_task.id}] passed gates but requires HUMAN APPROVAL (high-risk files: {', '.join(gate_res.high_risk_files)})")
+                else:
+                    # Required gates passed and no high-risk changes
+                    self.event_log.emit(
+                        "gates_passed",
+                        task_id=current_task.id,
+                        role=current_task.role,
+                        args={"summary": gate_res.summary},
+                    )
+                    # Commit and merge under lock so parallel tasks never race on integration branch
+                    async with self._merge_lock:
                         self.worktrees.commit_changes(current_task.id, f"Completed: {current_task.title}")
-                        # Merge task branch into integration branch
                         self.worktrees.merge_task_branch(current_task.id)
 
-                        self.task_queue.set_state(
-                            current_task.id,
-                            TaskState.DONE,
-                            result_summary=f"Completed, passed gates, and merged ({gate_res.summary})",
-                        )
-                        self.event_log.emit("task_done", task_id=current_task.id, role=current_task.role)
-                        print(f"✅ Task [{current_task.id}] passed quality gates and merged into {self.worktrees.integration_branch}")
-            except GitConflictError as exc:
-                logger.error("Merge conflict in task %s: %s", current_task.id, exc)
-                self.task_queue.set_state(current_task.id, TaskState.NEEDS_HUMAN, error=str(exc))
-                print(f"⚠️ Merge conflict in task [{current_task.id}] -> flagged as NEEDS_HUMAN")
-            except Exception as exc:
-                logger.exception("Error during task %s: %s", current_task.id, exc)
-                self.task_queue.set_state(current_task.id, TaskState.FAILED, error=str(exc))
-            finally:
-                self.worktrees.remove_worktree(current_task.id)
-                self.budget.release(current_task.id)
+                    self.task_queue.set_state(
+                        current_task.id,
+                        TaskState.DONE,
+                        result_summary=f"Completed, passed gates, and merged ({gate_res.summary})",
+                    )
+                    self.event_log.emit("task_done", task_id=current_task.id, role=current_task.role)
+                    print(f"✅ Task [{current_task.id}] passed quality gates and merged into {self.worktrees.integration_branch}")
+                    return task_res
+        except GitConflictError as exc:
+            logger.error("Merge conflict in task %s: %s", current_task.id, exc)
+            self.task_queue.set_state(current_task.id, TaskState.NEEDS_HUMAN, error=str(exc))
+            print(f"⚠️ Merge conflict in task [{current_task.id}] -> flagged as NEEDS_HUMAN")
+            return type("TaskFail", (), {"success": False, "error": str(exc)})()
+        except Exception as exc:
+            logger.exception("Error during task %s: %s", current_task.id, exc)
+            self.task_queue.set_state(current_task.id, TaskState.FAILED, error=str(exc))
+            return type("TaskFail", (), {"success": False, "error": str(exc)})()
+        finally:
+            self.worktrees.remove_worktree(current_task.id)
+            self.budget.release(current_task.id)
 
-                # Memory Safety: UNLOAD_MODEL_EVERY_N_TASKS
-                self.tasks_since_last_unload += 1
-                if self.tasks_since_last_unload >= self.unload_every_n_tasks:
-                    logger.info("Unload threshold reached (%d tasks). Unloading model to clear KV cache...", self.tasks_since_last_unload)
-                    if hasattr(self.client, "unload_model"):
-                        await self.client.unload_model(self.model)
-                    self.tasks_since_last_unload = 0
+            # Memory Safety: UNLOAD_MODEL_EVERY_N_TASKS
+            self.tasks_since_last_unload += 1
+            if self.tasks_since_last_unload >= self.unload_every_n_tasks:
+                logger.info("Unload threshold reached (%d tasks). Unloading model to clear KV cache...", self.tasks_since_last_unload)
+                if hasattr(self.client, "unload_model"):
+                    await self.client.unload_model(self.model)
+                self.tasks_since_last_unload = 0
 
+    async def _finalize_run(self) -> int:
+        """Evaluate final integration state, run senior reviewer, and generate PR."""
         all_tasks = self.task_queue.get_all_tasks()
         has_failures = any(t.state in (TaskState.FAILED, TaskState.BLOCKED) for t in all_tasks)
         has_needs_human = any(t.state == TaskState.NEEDS_HUMAN for t in all_tasks)
@@ -919,26 +985,34 @@ class DevOrchestrator:
             modified_files=[],
         )
 
-        # Collect cloud telemetry and accounting for PR
+        # Collect cloud telemetry and accounting for PR across all active roles
         role_telemetry = []
+        seen_roles: set[str] = set()
         if hasattr(self, "cloud_budget") and self.cloud_budget:
-            for r_name, spent in self.cloud_budget.spent_usd_by_role.items():
-                if spent > 0 or r_name in ("pm", "architect", "qa", "reviewer", "debugger"):
-                    try:
-                        r_prov, r_mod, _, _, _ = self.provider_registry.get_role_binding(r_name)
-                        p_name = r_prov.name
-                        m_name = r_mod
-                    except Exception:
-                        p_name = "siliconflow" if r_name in ("pm", "architect", "qa", "reviewer") else "ollama"
-                        m_name = self.model
-                    role_telemetry.append({
-                        "role": r_name,
-                        "provider": p_name,
-                        "model": m_name,
-                        "input_tokens": 0,
-                        "output_tokens": 0,
-                        "cost_usd": spent,
-                    })
+            seen_roles.update(self.cloud_budget.spent_usd_by_role.keys())
+        seen_roles.update(self._role_token_totals.keys())
+        seen_roles.update(t.role for t in all_tasks)
+        for r_name in sorted(seen_roles):
+            spent = self.cloud_budget.spent_usd_by_role.get(r_name, 0.0) if hasattr(self, "cloud_budget") and self.cloud_budget else 0.0
+            tok = self._role_token_totals.get(r_name, {})
+            in_tok = tok.get("input_tokens", 0)
+            out_tok = tok.get("output_tokens", 0)
+            try:
+                r_prov, r_mod, _, _, _ = self.provider_registry.get_role_binding(r_name)
+                p_name = r_prov.name
+                m_name = r_mod
+            except Exception:
+                p_name = "ollama"
+                m_name = self.model
+            if spent > 0 or in_tok > 0 or out_tok > 0 or p_name != "ollama":
+                role_telemetry.append({
+                    "role": r_name,
+                    "provider": p_name,
+                    "model": m_name,
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "cost_usd": spent,
+                })
 
         cloud_accounting = None
         if hasattr(self, "cloud_budget") and self.cloud_budget:
@@ -1032,9 +1106,93 @@ class DevOrchestrator:
             num_predict=self.num_predict,
             max_files=self.max_files_per_task,
             throughput_guard=self.throughput_guard,
+            research_manager=self.research_manager,
         )
 
+        # Record role token and cloud cost telemetry
+        totals = self._role_token_totals.setdefault(task.role, {"input_tokens": 0, "output_tokens": 0})
+        totals["input_tokens"] += res.total_input_tokens
+        totals["output_tokens"] += res.total_output_tokens
+        if isinstance(task_client, BaseProvider) and task_client.name != "ollama" and hasattr(self, "cloud_budget") and self.cloud_budget:
+            try:
+                est_cost = self.provider_registry.cost_estimator.estimate_cost(
+                    task_model,
+                    res.total_input_tokens,
+                    res.total_output_tokens,
+                )
+                self.cloud_budget.record_spend(task.role, est_cost)
+            except Exception:
+                pass
+
         return res
+
+    async def _try_auto_replan(self, failed_task: SwarmTask, failure_reason: str) -> bool:
+        """Attempt once to dynamically split a failed task into two smaller subtasks."""
+        if self.mock_mode or "_part" in failed_task.id:
+            return False
+        if not isinstance(self.client, BaseProvider):
+            return False
+
+        prompt = (
+            f"Task '{failed_task.id}' ({failed_task.title}) failed with: {failure_reason}\n"
+            f"Original description: {failed_task.description[:800]}\n"
+            f"Write scope: {failed_task.write_scope}\n\n"
+            "Split this into 2 smaller, focused sequential subtasks so each fits easily within turn limits.\n"
+            'Return ONLY JSON: {"subtasks": [{"title": "...", "description": "..."}, {"title": "...", "description": "..."}]}'
+        )
+        try:
+            resp = await self.client.chat(
+                model=self.model,
+                messages=[
+                    ChatMessage(role="system", content="You are a technical lead splitting a failed coding task into 2 smaller subtasks. Output valid JSON only."),
+                    ChatMessage(role="user", content=prompt),
+                ],
+                temperature=0.1,
+                max_tokens=1500,
+            )
+            data = resp.parsed_json()
+            items = data.get("subtasks", [])
+            if not isinstance(items, list) or len(items) < 2:
+                return False
+
+            sub1 = SwarmTask(
+                id=f"{failed_task.id}_part1",
+                title=str(items[0].get("title", f"{failed_task.title} (Part 1)"))[:120],
+                role=failed_task.role,
+                description=str(items[0].get("description", failed_task.description)),
+                acceptance_criteria=failed_task.acceptance_criteria,
+                depends_on=list(failed_task.depends_on),
+                write_scope=list(failed_task.write_scope),
+                read_scope=list(failed_task.read_scope),
+                test_scope=list(failed_task.test_scope),
+                risk_level=failed_task.risk_level,
+                minutes_budget=failed_task.minutes_budget,
+            )
+            sub2 = SwarmTask(
+                id=f"{failed_task.id}_part2",
+                title=str(items[1].get("title", f"{failed_task.title} (Part 2)"))[:120],
+                role=failed_task.role,
+                description=str(items[1].get("description", failed_task.description)),
+                acceptance_criteria=failed_task.acceptance_criteria,
+                depends_on=[sub1.id],
+                write_scope=list(failed_task.write_scope),
+                read_scope=list(failed_task.read_scope),
+                test_scope=list(failed_task.test_scope),
+                risk_level=failed_task.risk_level,
+                minutes_budget=failed_task.minutes_budget,
+            )
+            self.task_queue.insert_subtasks(failed_task.id, [sub1, sub2])
+            self.event_log.emit(
+                "task_replanned",
+                task_id=failed_task.id,
+                role=failed_task.role,
+                args={"subtasks": [sub1.id, sub2.id], "reason": failure_reason[:200]},
+            )
+            print(f"🔄 Auto-replanned [{failed_task.id}] into smaller subtasks: [{sub1.id}, {sub2.id}]")
+            return True
+        except Exception as exc:
+            logger.debug("Auto-replan skipped for %s: %s", failed_task.id, exc)
+            return False
 
     def get_status(self) -> dict[str, Any]:
         """Return formatted status dictionary of the current or resumed run."""

@@ -30,3 +30,10 @@ gates:
     type: "builtin_security_scan"
     timeout_s: 15.0
 
+  e2e:
+    enabled: false
+    required: false
+    description: "Optional live E2E / browser / runtime verification command"
+    command: ""
+    timeout_s: 60.0
+

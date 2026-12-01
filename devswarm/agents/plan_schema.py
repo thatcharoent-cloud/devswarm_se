@@ -27,6 +27,7 @@ class TaskPlanItem(BaseModel):
     depends_on: list[str] = Field(default_factory=list, description="IDs of tasks that must be completed first")
     write_scope: list[str] = Field(default_factory=list, description="File globs this task is permitted to modify")
     read_scope: list[str] = Field(default_factory=list, description="File globs this task may consult")
+    test_scope: list[str] = Field(default_factory=list, description="Optional scoped test file paths for quality gates")
     risk_level: str = Field(default="low", description="Risk assessment: low, medium, or high")
     minutes_budget: float = Field(default=5.0, description="Estimated minutes allocated for this task")
 
@@ -146,6 +147,15 @@ def normalize_plan_dependencies(tasks: list[TaskPlanItem]) -> None:
                 if t1.id not in t2.depends_on:
                     t2.depends_on.append(t1.id)
                     memo.clear()
+
+
+def scopes_overlap(scope_a: list[str], scope_b: list[str]) -> bool:
+    """Return True if two write_scope pattern lists overlap."""
+    for pat1 in scope_a:
+        for pat2 in scope_b:
+            if pat1 == pat2 or fnmatch.fnmatch(pat1, pat2) or fnmatch.fnmatch(pat2, pat1):
+                return True
+    return False
 
 
 def check_parallel_scope_overlap(tasks: list[TaskPlanItem]) -> list[str]:

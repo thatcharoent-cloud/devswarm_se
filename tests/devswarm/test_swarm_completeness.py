@@ -1,0 +1,251 @@
+"""Tests for DevSwarm completeness upgrades (test_scope, parallel pools, role prompts, multi-stack gates, PR telemetry)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from devswarm.agents.prompts import build_system_prompt
+from devswarm.gates import GateResult, GateRunner, GateSuiteResult
+from devswarm.platform.sandbox import MockSandbox
+from devswarm.platform.taskqueue import SwarmTask, TaskQueue, TaskState
+from devswarm.pr import PRGenerator
+from devswarm.reviewer import ReviewReport
+from devswarm.scheduler import TwoPoolScheduler
+
+
+def test_taskqueue_persists_test_scope_and_dynamic_subtasks(tmp_path: Path) -> None:
+    db_path = tmp_path / "tasks.db"
+    q = TaskQueue(db_path)
+
+    t1 = SwarmTask(
+        id="t1",
+        title="Core",
+        role="backend",
+        description="Build core",
+        test_scope=["tests/test_core.py"],
+    )
+    t2 = SwarmTask(
+        id="t2",
+        title="CLI",
+        role="backend",
+        description="Build CLI",
+        depends_on=["t1"],
+    )
+    q.add_tasks([t1, t2])
+
+    loaded = q.get_task("t1")
+    assert loaded is not None
+    assert loaded.test_scope == ["tests/test_core.py"]
+
+    # Dynamically split t1 into t1a and t1b
+    q.insert_subtasks(
+        "t1",
+        [
+            SwarmTask(id="t1a", title="Part A", role="backend", description="A"),
+            SwarmTask(id="t1b", title="Part B", role="backend", description="B"),
+        ],
+    )
+    t2_after = q.get_task("t2")
+    assert t2_after is not None
+    assert "t1a" in t2_after.depends_on and "t1b" in t2_after.depends_on
+    assert "t1" not in t2_after.depends_on
+
+
+def test_prompts_cover_all_specialist_roles() -> None:
+    fe = build_system_prompt("frontend", "t1", "Build UI", "Create component", ["src/App.tsx"], ["Renders"])
+    sec = build_system_prompt("security", "t2", "Audit", "Check auth", ["src/auth.py"], ["No secrets"])
+    ops = build_system_prompt("devops", "t3", "CI", "Add workflow", [".github/workflows/ci.yml"], ["Runs pytest"])
+
+    assert "Frontend & UI Specialist" in fe
+    assert "Application Security" in sec
+    assert "DevOps & CI/CD Specialist" in ops
+
+
+def test_gates_detect_node_and_go_stacks(tmp_path: Path) -> None:
+    node_dir = tmp_path / "node_app"
+    node_dir.mkdir()
+    (node_dir / "package.json").write_text('{"name": "app"}', encoding="utf-8")
+    (node_dir / "tsconfig.json").write_text("{}", encoding="utf-8")
+
+    assert GateRunner._detect_project_stack(node_dir, ["src/index.ts"], []) == "node"
+    assert GateRunner._resolve_gate_command("compile", "python -m compileall -q {files}", "node", node_dir, ".", None) == "npx tsc --noEmit"
+    assert GateRunner._resolve_gate_command("test", "python -m pytest -q", "node", node_dir, ".", None) == "npm test"
+
+    go_dir = tmp_path / "go_app"
+    go_dir.mkdir()
+    (go_dir / "go.mod").write_text("module example.com/app\n", encoding="utf-8")
+    assert GateRunner._detect_project_stack(go_dir, ["main.go"], []) == "go"
+    assert GateRunner._resolve_gate_command("test", "python -m pytest -q", "go", go_dir, ".", None) == "go test ./..."
+
+
+def test_two_pool_scheduler_routes_cloud_backend_to_cloud_pool(tmp_path: Path) -> None:
+    q = TaskQueue(tmp_path / "tasks.db")
+    scheduler = TwoPoolScheduler(task_queue=q, local_concurrency=1, cloud_concurrency=3)
+    assert scheduler.determine_pool("backend", "siliconflow") == "cloud"
+    assert scheduler.determine_pool("backend", "ollama") == "local"
+
+
+def test_pr_generator_reports_cloud_inference_mode(tmp_path: Path) -> None:
+    gate_res = GateSuiteResult(
+        passed=True,
+        results={"test": GateResult(name="test", stage="test", passed=True, exit_code=0)},
+        summary="Quality Gates PASSED in 0.10s",
+    )
+    review = ReviewReport(
+        verdict="APPROVE",
+        summary="Looks good",
+        security_assessment="Clean",
+    )
+    pr_path = PRGenerator.generate(
+        run_id="run_test",
+        goal="Test Goal",
+        repo_path=tmp_path,
+        base_commit="abc12345",
+        integration_branch="swarm/run_test",
+        tasks=[],
+        gate_result=gate_res,
+        review_report=review,
+        budget_summary={"elapsed_minutes": 1.0, "total_llm_calls": 2, "total_input_tokens": 100, "total_output_tokens": 50},
+        output_dir=tmp_path,
+        role_telemetry=[
+            {"role": "backend", "provider": "siliconflow", "model": "Qwen3", "input_tokens": 100, "output_tokens": 50, "cost_usd": 0.01}
+        ],
+    )
+    content = pr_path.read_text(encoding="utf-8")
+    assert "Cloud Inference (siliconflow)" in content
+    assert "100% Local Inference via Ollama on Apple Silicon Metal GPU" not in content
+
+
+@pytest.mark.asyncio
+async def test_perplexity_search_backend_parses_citations(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    from devswarm.research import PerplexitySearchBackend, create_search_backend
+
+    async def fake_post(self, url, **kwargs):
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "FastAPI Documentation",
+                        "url": "https://fastapi.tiangolo.com/",
+                        "snippet": "Use FastAPI or stdlib http.server for lightweight APIs.",
+                    },
+                    {
+                        "title": "Python http.server",
+                        "url": "https://docs.python.org/3/library/http.server.html",
+                        "snippet": "Standard library HTTP server module.",
+                    },
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    backend = PerplexitySearchBackend(api_key="pplx-test-key")
+    results = await backend.search("python lightweight http api", k=2)
+
+    assert len(results) == 2
+    assert results[0].url == "https://fastapi.tiangolo.com/"
+    assert "FastAPI" in results[0].snippet
+
+    monkeypatch.setenv("SEARCH_BACKEND", "perplexity")
+    monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-test-key")
+    created = create_search_backend()
+    assert isinstance(created, PerplexitySearchBackend)
+
+
+def test_worktree_commit_excludes_pycache_and_ds_store(tmp_path: Path) -> None:
+    import subprocess
+    from devswarm.platform.worktrees import WorktreeManager
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=str(repo), check=True, capture_output=True)
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "-m", "init"],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+
+    wm = WorktreeManager(repo_path=repo, run_id="run_clean", swarm_dir=tmp_path / ".swarm")
+    wm.setup_integration_branch()
+    session = wm.create_task_worktree("t1")
+
+    (session.worktree_path / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (session.worktree_path / ".DS_Store").write_text("junk", encoding="utf-8")
+    pycache = session.worktree_path / "__pycache__"
+    pycache.mkdir()
+    (pycache / "app.cpython-313.pyc").write_bytes(b"pycdata")
+
+    commit_hash = wm.commit_changes("t1", "Update app")
+    assert commit_hash is not None
+    show = subprocess.run(
+        ["git", "show", "--name-only", "--pretty=format:", commit_hash],
+        cwd=str(session.worktree_path),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "app.py" in show
+    assert ".DS_Store" not in show
+    assert ".pyc" not in show
+    wm.remove_worktree("t1")
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_auto_replan_splits_failed_task(tmp_path: Path) -> None:
+    import subprocess
+    from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.providers.base import BaseProvider, ProviderResponse, TokenUsage
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=str(repo), check=True, capture_output=True)
+    (repo / "README.md").write_text("# Test\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "-m", "init"],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+
+    class FakeCloudClient(BaseProvider):
+        name = "fake_cloud"
+
+        async def chat(self, model, messages, **kwargs):
+            return ProviderResponse(
+                content='{"subtasks": [{"title": "Part 1", "description": "Do 1"}, {"title": "Part 2", "description": "Do 2"}]}',
+                model=model,
+                usage=TokenUsage(input_tokens=10, output_tokens=10),
+            )
+
+        async def list_models(self):
+            return []
+
+        async def health_check(self):
+            return True
+
+    orch = DevOrchestrator(
+        repo_path=repo,
+        goal="Test replan",
+        swarm_dir=tmp_path / ".swarm",
+        sandbox=MockSandbox(),
+        mock_mode=False,
+    )
+    orch.client = FakeCloudClient(name="fake_cloud")
+    t = SwarmTask(id="t1", title="Big task", role="backend", description="Do everything", write_scope=["app.py"])
+    orch.task_queue.add_tasks([t])
+
+    did_replan = await orch._try_auto_replan(t, "Exceeded max turns")
+    assert did_replan is True
+    assert orch.task_queue.get_task("t1_part1") is not None
+    assert orch.task_queue.get_task("t1_part2") is not None
+    assert orch.task_queue.get_task("t1_part2").depends_on == ["t1_part1"]

@@ -47,6 +47,7 @@ class SwarmTask:
     depends_on: list[str] = field(default_factory=list)
     write_scope: list[str] = field(default_factory=list)
     read_scope: list[str] = field(default_factory=list)
+    test_scope: list[str] = field(default_factory=list)
     risk_level: str = "low"     # "low", "medium", "high"
     minutes_budget: float = 10.0
     state: TaskState = TaskState.PENDING
@@ -67,6 +68,7 @@ class SwarmTask:
             "depends_on": self.depends_on,
             "write_scope": self.write_scope,
             "read_scope": self.read_scope,
+            "test_scope": self.test_scope,
             "risk_level": self.risk_level,
             "minutes_budget": self.minutes_budget,
             "state": self.state.value,
@@ -105,6 +107,7 @@ class TaskQueue:
                     depends_on TEXT NOT NULL,
                     write_scope TEXT NOT NULL,
                     read_scope TEXT NOT NULL,
+                    test_scope TEXT NOT NULL DEFAULT '[]',
                     risk_level TEXT NOT NULL,
                     minutes_budget REAL NOT NULL,
                     state TEXT NOT NULL,
@@ -117,6 +120,10 @@ class TaskQueue:
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_state ON tasks(state)")
+            # Backward-compatible migration for existing DBs
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+            if "test_scope" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN test_scope TEXT NOT NULL DEFAULT '[]'")
 
     def add_tasks(self, tasks: list[SwarmTask]) -> None:
         """Add tasks to queue. If a task has no dependencies, it begins as READY."""
@@ -130,16 +137,17 @@ class TaskQueue:
                 conn.execute("""
                     INSERT OR REPLACE INTO tasks (
                         id, title, role, description, acceptance_criteria,
-                        depends_on, write_scope, read_scope, risk_level,
+                        depends_on, write_scope, read_scope, test_scope, risk_level,
                         minutes_budget, state, retry_count, max_retries,
                         error, result_summary, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     t.id, t.title, t.role, t.description,
                     json.dumps(t.acceptance_criteria),
                     json.dumps(t.depends_on),
                     json.dumps(t.write_scope),
                     json.dumps(t.read_scope),
+                    json.dumps(t.test_scope),
                     t.risk_level, t.minutes_budget,
                     t.state.value, t.retry_count, t.max_retries,
                     t.error, t.result_summary, t.created_at, t.updated_at,
@@ -179,6 +187,28 @@ class TaskQueue:
         # Re-resolve dependencies when a task reaches a terminal state
         if state in (TaskState.DONE, TaskState.FAILED, TaskState.BLOCKED, TaskState.NEEDS_HUMAN):
             self.resolve_dependencies()
+
+    def insert_subtasks(self, parent_task_id: str, subtasks: list[SwarmTask]) -> None:
+        """Dynamically split a task by replacing it with subtasks and rewiring dependents."""
+        if not subtasks:
+            return
+        sub_ids = [s.id for s in subtasks]
+        with self._get_conn() as conn:
+            # Rewire any pending tasks that depended on parent_task_id to depend on the new subtasks
+            rows = conn.execute("SELECT id, depends_on FROM tasks").fetchall()
+            for r in rows:
+                deps = json.loads(r["depends_on"])
+                if parent_task_id in deps:
+                    new_deps = [d for d in deps if d != parent_task_id] + sub_ids
+                    conn.execute(
+                        "UPDATE tasks SET depends_on = ? WHERE id = ?",
+                        (json.dumps(new_deps), r["id"]),
+                    )
+            conn.execute(
+                "UPDATE tasks SET state = ?, result_summary = ? WHERE id = ?",
+                (TaskState.DONE.value, f"Dynamically split into {sub_ids}", parent_task_id),
+            )
+        self.add_tasks(subtasks)
 
     def resolve_dependencies(self) -> None:
         """Evaluate all PENDING tasks and transition them to READY or BLOCKED based on dependencies."""
@@ -278,6 +308,7 @@ class TaskQueue:
             depends_on=json.loads(row["depends_on"]),
             write_scope=json.loads(row["write_scope"]),
             read_scope=json.loads(row["read_scope"]),
+            test_scope=json.loads(row["test_scope"]) if "test_scope" in row.keys() and row["test_scope"] else [],
             risk_level=row["risk_level"],
             minutes_budget=row["minutes_budget"],
             state=TaskState(row["state"]),

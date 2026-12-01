@@ -154,11 +154,29 @@ class WorktreeManager:
         logger.info("Created and switched to integration branch '%s' at %s", self.integration_branch, base[:8])
         return self.integration_branch
 
+    _TRANSIENT_PATTERNS = (
+        "__pycache__",
+        "*/__pycache__/*",
+        "*.pyc",
+        ".pytest_cache",
+        "*/.pytest_cache/*",
+        ".ruff_cache",
+        "*/.ruff_cache/*",
+        ".DS_Store",
+        "*/.DS_Store",
+    )
+
+    def _stage_clean_changes(self, cwd: Path | None = None) -> bool:
+        """Stage modifications while excluding transient cache/OS files. Returns True if anything is staged."""
+        self._run_git(["add", "-A"], cwd=cwd)
+        for pat in self._TRANSIENT_PATTERNS:
+            self._run_git(["reset", "-q", "HEAD", "--", pat], cwd=cwd, check=False)
+        rc, _, _ = self._run_git(["diff", "--cached", "--quiet"], cwd=cwd, check=False)
+        return rc != 0
+
     def commit_integration_changes(self, message: str) -> str | None:
         """Stage and commit changes directly on the integration branch."""
-        self._run_git(["add", "-A"])
-        _, status_out, _ = self._run_git(["status", "--porcelain"])
-        if not status_out.strip():
+        if not self._stage_clean_changes():
             return None
         commit_msg = f"[devswarm:pre-impl] {message}"
         self._run_git(["commit", "-m", commit_msg])
@@ -211,8 +229,10 @@ class WorktreeManager:
             logger.info("No modifications to commit in worktree %s", task_id)
             return None
 
-        # Stage and commit
-        self._run_git(["add", "-A"], cwd=worktree_dir)
+        # Stage and commit (excluding transient caches/OS files)
+        if not self._stage_clean_changes(cwd=worktree_dir):
+            logger.info("No non-transient modifications to commit in worktree %s", task_id)
+            return None
         commit_msg = f"[devswarm:{task_id}] {message}"
         self._run_git(["commit", "-m", commit_msg], cwd=worktree_dir)
 

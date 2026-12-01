@@ -6,9 +6,11 @@ from devswarm.research.docs_index import DocsIndex
 from devswarm.research.search_backend import (
     BraveSearchBackend,
     FakeSearchBackend,
+    PerplexitySearchBackend,
     SearchBackend,
     SearchResult,
     SearXNGSearchBackend,
+    create_search_backend,
 )
 from devswarm.research.tools import (
     ResearchBudgetExceededError,
@@ -31,6 +33,7 @@ __all__ = [
     "DocsIndex",
     "FakeSearchBackend",
     "FetchError",
+    "PerplexitySearchBackend",
     "PolicyDomainForbiddenError",
     "ResearchBudgetExceededError",
     "ResearchManager",
@@ -41,5 +44,6 @@ __all__ = [
     "SensitiveQueryBlockedError",
     "SourceVerifier",
     "WebFetcher",
+    "create_search_backend",
 ]
 

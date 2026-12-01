@@ -49,8 +49,8 @@ class TwoPoolScheduler:
         self.running_tasks: set[str] = set()
 
     def determine_pool(self, role: str, provider: str = "ollama") -> str:
-        """Categorize task into local or cloud execution pool."""
-        if provider.lower() == "ollama" or role in ("backend", "tester", "coder"):
+        """Categorize task into local (Ollama) or cloud execution pool."""
+        if provider.lower() == "ollama":
             return "local"
         return "cloud"
 
@@ -73,8 +73,15 @@ class TwoPoolScheduler:
                 result = await executor_func(task)
                 success = getattr(result, "success", True)
                 err = getattr(result, "error", "")
-                st = TaskState.GATES if success else TaskState.FAILED
-                self.task_queue.set_state(task.id, st, error=err)
+                latest = self.task_queue.get_task(task.id)
+                if latest and latest.state not in (
+                    TaskState.DONE,
+                    TaskState.FAILED,
+                    TaskState.NEEDS_HUMAN,
+                    TaskState.BLOCKED,
+                ):
+                    st = TaskState.GATES if success else TaskState.FAILED
+                    self.task_queue.set_state(task.id, st, error=err)
                 return ScheduledTaskResult(
                     task_id=task.id,
                     role=task.role,

@@ -52,6 +52,7 @@ class PipelineController:
         sandbox: BaseSandbox,
         auto_approve_design: bool = False,
         waived_acs: list[str] | None = None,
+        research_manager: Any = None,
     ) -> None:
         self.run_id = run_id
         self.repo_path = Path(repo_path).resolve()
@@ -62,6 +63,7 @@ class PipelineController:
         self.sandbox = sandbox
         self.auto_approve_design = auto_approve_design
         self.waived_acs = waived_acs or []
+        self.research_manager = research_manager
 
         self.spec: PMSpecification | None = None
         self.design: ArchitectureDesign | None = None
@@ -210,11 +212,23 @@ class PipelineController:
             "3. Enforce small, modular files (<= 150 lines) and clear boundaries.\n"
         )
 
+        research_context = ""
+        if self.research_manager is not None:
+            try:
+                research_context = await self.research_manager.web_search(
+                    f"{goal} architecture best practices and standard library patterns",
+                    k=5,
+                )
+                logger.info("Architect web research completed (%d chars)", len(research_context))
+            except Exception as exc:
+                logger.warning("Architect web research skipped: %s", exc)
+
         user_content = (
             f"Goal: {goal}\n\n"
             f"Approved Specification:\n{spec_text}\n\n"
             f"Repository Map:\n{repo_map}\n\n"
-            "Generate the ArchitectureDesign JSON with interface contract stubs."
+            + (f"Web Research Findings:\n{research_context}\n\n" if research_context else "")
+            + "Generate the ArchitectureDesign JSON with interface contract stubs."
         )
 
         schema = ArchitectureDesign.model_json_schema()

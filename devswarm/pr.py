@@ -164,6 +164,16 @@ class PRGenerator:
         if unresolved_issues:
             unresolved_section = "\n### Unresolved Issues & Open Questions\n" + "\n".join(f"- ❓ {q}" for q in unresolved_issues) + "\n"
 
+        has_cloud = bool(role_telemetry and any(r.get("provider", "ollama") != "ollama" for r in role_telemetry))
+        has_local = bool(role_telemetry and any(r.get("provider", "ollama") == "ollama" for r in role_telemetry)) or not has_cloud
+        if has_cloud and has_local:
+            inference_mode = "Hybrid (Cloud + Local Inference)"
+        elif has_cloud:
+            providers_used = sorted({str(r.get("provider", "cloud")) for r in (role_telemetry or []) if r.get("provider") != "ollama"})
+            inference_mode = f"Cloud Inference ({', '.join(providers_used)})"
+        else:
+            inference_mode = "100% Local Inference via Ollama"
+
         markdown = f"""# Pull Request: {goal}
 
 **Status:** `{status_badge}`  
@@ -203,7 +213,8 @@ class PRGenerator:
 ---
 
 ## Resource & Telemetry Accounting
-- **Local Model Cost:** **$0.000000** *(100% Local Inference via Ollama on Apple Silicon Metal GPU)*
+- **Inference Mode:** {inference_mode}
+- **Local Model Cost:** **$0.000000**
 - **Total Runtime:** {budget_summary.get('elapsed_minutes', 0.0):.2f} minutes
 - **Total LLM Inferences:** {budget_summary.get('total_llm_calls', 0)}
 - **Tokens In / Out:** {budget_summary.get('total_input_tokens', 0):,} / {budget_summary.get('total_output_tokens', 0):,}

@@ -23,6 +23,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -236,6 +237,7 @@ class GateRunner:
                 if not any(part.startswith(".") for part in p.relative_to(worktree_path).parts)
             ]
         files_arg = " ".join(py_files) if py_files else "."
+        stack = self._detect_project_stack(worktree_path, files, py_files)
 
         suite_results: dict[str, GateResult] = {}
         all_passed = True
@@ -246,7 +248,8 @@ class GateRunner:
         has_high_risk = len(high_risk_flagged) > 0
 
         for gate_name, gate in self.gates.items():
-            if not gate.enabled:
+            e2e_override = os.getenv("DEVSWARM_E2E_CMD", "").strip() if gate_name == "e2e" else ""
+            if not gate.enabled and not e2e_override:
                 continue
 
             gate_start = time.monotonic()
@@ -280,14 +283,14 @@ class GateRunner:
                 )
             else:
                 # Command gate executed inside sandbox
-                # If command requires {files} but no python files exist in worktree, pass automatically
-                if "{files}" in gate.command and not py_files:
+                cmd = e2e_override or self._resolve_gate_command(gate_name, gate.command, stack, worktree_path, files_arg, test_scope)
+                if cmd is None:
                     res = GateResult(
                         name=gate_name,
                         stage=gate_name,
                         passed=True,
                         exit_code=0,
-                        stdout="No python files to verify for this gate.",
+                        stdout=f"No applicable files to verify for {gate_name} gate.",
                         stderr="",
                         duration_s=0.0,
                         error_message=None,
@@ -296,10 +299,6 @@ class GateRunner:
                     suite_results[gate_name] = res
                     continue
 
-                cmd = gate.command.replace("{files}", files_arg)
-                if gate_name == "test" and test_scope:
-                    # Target specific test files/directories relevant to current task
-                    cmd = f"{gate.command.replace('{files}', '').strip()} {' '.join(test_scope)}".strip()
                 res_cmd = self.sandbox.run_command(
                     command=cmd,
                     worktree_dir=worktree_path,
@@ -371,4 +370,58 @@ class GateRunner:
             has_high_risk_changes=has_high_risk,
             high_risk_files=high_risk_flagged,
         )
+
+    @staticmethod
+    def _detect_project_stack(worktree_path: Path, files: list[str], py_files: list[str]) -> str:
+        """Detect primary stack for the modified files / repository."""
+        if py_files:
+            return "python"
+        if (worktree_path / "package.json").exists() or any(
+            f.endswith((".ts", ".tsx", ".js", ".jsx")) for f in files
+        ):
+            return "node"
+        if (worktree_path / "go.mod").exists() or any(f.endswith(".go") for f in files):
+            return "go"
+        if (worktree_path / "Cargo.toml").exists() or any(f.endswith(".rs") for f in files):
+            return "rust"
+        return "python"
+
+    @staticmethod
+    def _resolve_gate_command(
+        gate_name: str,
+        default_command: str,
+        stack: str,
+        worktree_path: Path,
+        files_arg: str,
+        test_scope: list[str] | None,
+    ) -> str | None:
+        """Resolve the gate command for the detected project stack."""
+        if stack == "python":
+            if "{files}" in default_command and files_arg == ".":
+                return None
+            cmd = default_command.replace("{files}", files_arg)
+            if gate_name == "test" and test_scope:
+                cmd = f"{default_command.replace('{files}', '').strip()} {' '.join(test_scope)}".strip()
+            return cmd
+
+        stack_commands: dict[str, dict[str, str | None]] = {
+            "node": {
+                "compile": "npx tsc --noEmit" if (worktree_path / "tsconfig.json").exists() else None,
+                "lint": "npm run lint --if-present",
+                "test": "npm test",
+            },
+            "go": {
+                "compile": "go build ./...",
+                "lint": "go vet ./...",
+                "test": "go test ./...",
+            },
+            "rust": {
+                "compile": "cargo check",
+                "lint": "cargo clippy -- -D warnings",
+                "test": "cargo test",
+            },
+        }
+        if stack in stack_commands and gate_name in stack_commands[stack]:
+            return stack_commands[stack][gate_name]
+        return default_command.replace("{files}", files_arg) or None
 

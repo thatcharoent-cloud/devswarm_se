@@ -145,3 +145,77 @@ class BraveSearchBackend(SearchBackend):
             )
         return results
 
+
+class PerplexitySearchBackend(SearchBackend):
+    """Perplexity Search API client (key-based, returns ranked web results)."""
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        timeout_s: float = 20.0,
+    ) -> None:
+        self.api_key = api_key or os.getenv("PERPLEXITY_API_KEY")
+        self.timeout_s = timeout_s
+        self.base_url = "https://api.perplexity.ai/search"
+
+    async def search(self, query: str, k: int = 5) -> list[SearchResult]:
+        if not self.api_key:
+            raise SearchBackendError("PERPLEXITY_API_KEY is not configured in environment or .env.")
+
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        payload = {
+            "query": query,
+            "max_results": max(1, min(k, 20)),
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                resp = await client.post(self.base_url, json=payload, headers=headers)
+                if resp.status_code != 200:
+                    raise SearchBackendError(
+                        f"Perplexity API returned HTTP {resp.status_code}: {resp.text[:200]}"
+                    )
+                data = resp.json()
+        except SearchBackendError:
+            raise
+        except Exception as exc:
+            raise SearchBackendError(f"Perplexity request failed: {exc}") from exc
+
+        raw_results = data.get("results", [])
+        results: list[SearchResult] = []
+        for item in raw_results[:k]:
+            results.append(
+                SearchResult(
+                    title=item.get("title") or item.get("url", "Perplexity Result"),
+                    url=item.get("url", ""),
+                    snippet=item.get("snippet", "")[:800],
+                )
+            )
+        return results
+
+
+def create_search_backend(backend_name: str | None = None) -> SearchBackend:
+    """Instantiate the configured SearchBackend (perplexity, brave, searxng, fake, or auto)."""
+    name = (backend_name or os.getenv("SEARCH_BACKEND", "auto")).strip().lower()
+    if name == "perplexity":
+        return PerplexitySearchBackend()
+    if name == "brave":
+        key = os.getenv("BRAVE_SEARCH_API_KEY") or os.getenv("BRAVE_API_KEY")
+        return BraveSearchBackend(api_key=key)
+    if name == "searxng":
+        return SearXNGSearchBackend(base_url=os.getenv("SEARXNG_BASE_URL", "http://127.0.0.1:8080"))
+    if name in ("fake", "mock"):
+        return FakeSearchBackend()
+
+    # Auto-detect best available backend
+    if os.getenv("PERPLEXITY_API_KEY"):
+        return PerplexitySearchBackend()
+    brave_key = os.getenv("BRAVE_SEARCH_API_KEY") or os.getenv("BRAVE_API_KEY")
+    if brave_key:
+        return BraveSearchBackend(api_key=brave_key)
+    return SearXNGSearchBackend(base_url=os.getenv("SEARXNG_BASE_URL", "http://127.0.0.1:8080"))
+
