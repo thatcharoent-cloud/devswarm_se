@@ -391,3 +391,46 @@ async def test_architect_preserves_existing_working_files_and_static_dirs(tmp_pa
     assert "return {'ok': True}" in (repo / "api.py").read_text(encoding="utf-8")
     assert "NotImplementedError" in (repo / "helpers.py").read_text(encoding="utf-8")
     assert not (repo / "static" / "__init__.py").exists()
+
+
+@pytest.mark.asyncio
+async def test_all_roles_have_isolated_role_scoped_research(tmp_path: Path) -> None:
+    import asyncio
+    from devswarm.agents.roles import RoleRegistry
+    from devswarm.research.docs_index import DocsIndex
+    from devswarm.research.search_backend import FakeSearchBackend
+    from devswarm.research.tools import ResearchManager
+    from devswarm.research.web_fetcher import WebFetcher
+    from devswarm.tools.registry import ToolRegistry
+
+    # 1. Verify all 9 roles have search_enabled=True and research tools in config/roles.yaml
+    reg = RoleRegistry("config/roles.yaml")
+    for role_name in ("pm", "architect", "qa", "backend", "frontend", "tester", "security", "devops", "reviewer"):
+        spec = reg.get_role(role_name)
+        assert spec.search_enabled is True, f"{role_name} must have search_enabled=True"
+        assert "web_search" in spec.allowed_tools, f"{role_name} missing web_search"
+        assert "search_docs" in spec.allowed_tools, f"{role_name} missing search_docs"
+
+    # 2. Verify concurrent role-scoped searches do not conflict and deduplicate identical queries
+    index = DocsIndex(tmp_path / "docs.db")
+    backend = FakeSearchBackend()
+    mgr = ResearchManager(backend=backend, fetcher=WebFetcher(docs_index=index), docs_index=index, max_searches=30)
+
+    r_be, r_fe, r_dup = await asyncio.gather(
+        mgr.search_for_role("backend", "WSGI HTTP server", k=2),
+        mgr.search_for_role("frontend", "HTML search filter UI", k=2),
+        mgr.search_for_role("backend", "WSGI HTTP server", k=2),
+    )
+    assert "[backend]" in r_be
+    assert "[frontend]" in r_fe
+    assert r_dup == r_be
+    assert mgr.searches_by_role.get("backend") == 1  # deduplicated
+    assert mgr.searches_by_role.get("frontend") == 1
+
+    # 3. Verify ToolRegistry binds role-specific domain description
+    tools = ToolRegistry()
+    tools.register_research_tools(mgr, role="frontend")
+    ws_tool = tools.get_tool("web_search")
+    assert ws_tool is not None
+    assert "[Role: frontend]" in ws_tool.description
+    assert "UI components" in ws_tool.description

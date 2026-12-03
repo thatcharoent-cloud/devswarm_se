@@ -1040,6 +1040,7 @@ class DevOrchestrator:
             spec_summary=spec_summary,
             multi_agent=not is_mock_run,
             review_round=review_round,
+            research_manager=self.research_manager,
         )
 
         while (
@@ -1108,6 +1109,7 @@ class DevOrchestrator:
                 spec_summary=spec_summary,
                 multi_agent=True,
                 review_round=review_round,
+                research_manager=self.research_manager,
             )
 
         # Collect cloud telemetry and accounting for PR across all active roles

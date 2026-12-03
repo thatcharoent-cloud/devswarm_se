@@ -33,6 +33,7 @@ CRITICAL SECURITY RULES:
 6. STANDARD LIBRARY ONLY: Use ONLY the Python standard library (stdlib) unless the task specifically specifies an existing installed package. NEVER import heavy third-party GUI or framework packages (such as Kivy, PyQt, Pygame, Flask) that are not installed.
 7. DIRECT ACTION: Do not waste turns repeatedly exploring with list_dir or running multiple small shell commands. Read the necessary file, write or edit your full implementation promptly via write_file/edit_file, verify with pytest, and immediately call `finish_task`. Do not procrastinate across turns.
 8. NEVER LEAVE STUBS: Never leave `raise NotImplementedError` in any function defined in the contract or write scope. Every function must have a working, complete implementation so the test suite passes on the first attempt.
+9. PERPLEXITY KNOWLEDGE GROUNDING: NEVER guess or hallucinate unfamiliar APIs, library flags, protocol semantics, or security rules. Whenever uncertain, check cached research (`search_docs`) or call `web_search` (Perplexity) strictly within YOUR own role's domain—never search outside your role or overlap with sibling roles.
 """
 
 BACKEND_SPECIALIST_PROMPT = """{base_prompt}

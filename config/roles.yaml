@@ -67,7 +67,7 @@ roles:
       - "interface_stubs"
       - "test_files"
       - "gate_logs"
-    allowed_tools: ["read_file", "list_dir", "search_docs", "write_file", "edit_file", "run_command"]
+    allowed_tools: ["read_file", "list_dir", "search_docs", "web_search", "fetch_page", "write_file", "edit_file", "run_command"]
     default_write_scope: ["tests/**", "test_*.py", "*_test.py"]
     command_allowlist: ["pytest", "python", "python3"]
     max_turns: 10
@@ -83,10 +83,10 @@ roles:
     thinking: false
     max_tokens: 4096                                 # Can increase output window (up to 4096+)
     budget_usd: 1.00                                 # Allocate USD budget ($0.07 / $0.28 per 1M tokens)
-    search_enabled: false
+    search_enabled: true
     allowed_content_classes:
       - "*"
-    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command"]
+    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["src/**", "app/**", "lib/**", "*.py"]
     command_allowlist: ["python", "python3", "pytest", "ruff", "black", "mypy"]
     max_turns: 16
@@ -102,9 +102,9 @@ roles:
     thinking: false
     max_tokens: 4096
     budget_usd: 0.00
-    search_enabled: false
+    search_enabled: true
     allowed_content_classes: ["*"]
-    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command"]
+    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["frontend/**", "ui/**", "src/**/*.tsx", "src/**/*.jsx", "src/**/*.css"]
     command_allowlist: ["npm", "npx", "node", "yarn", "eslint"]
     max_turns: 12
@@ -120,10 +120,10 @@ roles:
     thinking: false
     max_tokens: 4096
     budget_usd: 1.00
-    search_enabled: false
+    search_enabled: true
     allowed_content_classes:
       - "*"
-    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command"]
+    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["tests/**", "test_*.py", "*_test.py"]
     command_allowlist: ["pytest", "python", "python3"]
     max_turns: 16
@@ -139,9 +139,9 @@ roles:
     thinking: false
     max_tokens: 4096
     budget_usd: 0.50
-    search_enabled: false
+    search_enabled: true
     allowed_content_classes: ["*"]
-    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command"]
+    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["src/**", "config/**"]
     command_allowlist: ["bandit", "semgrep", "pip-audit", "npm audit"]
     max_turns: 8
@@ -157,9 +157,9 @@ roles:
     thinking: false
     max_tokens: 4096
     budget_usd: 0.50
-    search_enabled: false
+    search_enabled: true
     allowed_content_classes: ["*"]
-    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command"]
+    allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["Dockerfile", "docker-compose*.yml", ".github/workflows/**", "Makefile"]
     command_allowlist: ["docker", "make"]
     max_turns: 8
@@ -175,7 +175,7 @@ roles:
     thinking: true
     max_tokens: 4096
     budget_usd: 0.50
-    search_enabled: false
+    search_enabled: true
     allowed_content_classes:
       - "goal"
       - "spec"
@@ -184,7 +184,7 @@ roles:
       - "test_files"
       - "gate_logs"
       - "diffs"                        # Requires --cloud-sees-code if cloud provider used
-    allowed_tools: ["read_file", "list_dir"]
+    allowed_tools: ["read_file", "list_dir", "search_docs", "web_search", "fetch_page"]
     default_write_scope: [".swarm/runs/*/PR.md"]
     command_allowlist: []
     max_turns: 4

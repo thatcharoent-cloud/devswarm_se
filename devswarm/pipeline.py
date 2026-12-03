@@ -79,6 +79,18 @@ class PipelineController:
     def design_approved_file(self) -> Path:
         return self.run_dir / "DESIGN_APPROVED"
 
+    async def _role_research(self, role: str, topic: str, k: int = 4) -> str:
+        """Run role-scoped Perplexity web research without duplicating other roles' domains."""
+        if self.research_manager is None:
+            return ""
+        try:
+            res = await self.research_manager.search_for_role(role, topic, k=k)
+            logger.info("%s web research completed (%d chars)", role.capitalize(), len(res))
+            return res
+        except Exception as exc:
+            logger.warning("%s web research skipped: %s", role.capitalize(), exc)
+            return ""
+
     async def run_pm_stage(
         self,
         provider: BaseProvider,
@@ -107,11 +119,13 @@ class PipelineController:
             "4. Keep user stories and acceptance criteria concise (aim for 5-8 ACs total) to avoid token truncation.\n"
         )
 
+        pm_research = await self._role_research("pm", goal, k=4)
         user_content = (
             f"Goal: {goal}\n"
             f"Assumptions:\n" + "\n".join(f"- {a}" for a in assumptions) + "\n\n"
             f"Repository Map:\n{repo_map}\n\n"
-            "Generate the PMSpecification JSON."
+            + (f"Product Research Findings (Perplexity):\n{pm_research}\n\n" if pm_research else "")
+            + "Generate the PMSpecification JSON."
         )
 
         schema = PMSpecification.model_json_schema()
@@ -212,16 +226,7 @@ class PipelineController:
             "3. Enforce small, modular files (<= 150 lines) and clear boundaries.\n"
         )
 
-        research_context = ""
-        if self.research_manager is not None:
-            try:
-                research_context = await self.research_manager.web_search(
-                    f"{goal} architecture best practices and standard library patterns",
-                    k=5,
-                )
-                logger.info("Architect web research completed (%d chars)", len(research_context))
-            except Exception as exc:
-                logger.warning("Architect web research skipped: %s", exc)
+        research_context = await self._role_research("architect", goal, k=5)
 
         user_content = (
             f"Goal: {goal}\n\n"
@@ -358,11 +363,13 @@ class PipelineController:
             "6. In the JSON 'content' string, properly escape newlines (\\n) and double quotes (\\\").\n"
         )
 
+        qa_research = await self._role_research("qa", f"{self.spec.problem_statement if self.spec else ''} {arch_text[:200]}", k=4)
         contract_files = [c.path for c in (self.design.contracts if self.design else [])]
         user_content = (
             f"Approved Specification:\n{spec_text}\n\n"
             f"Approved Architecture & Contracts:\n{arch_text}\n\n"
-            f"Target Contract Stubs in Repository:\n" + "\n".join(f"- {c}" for c in contract_files) + "\n\n"
+            + (f"QA Testing Research Findings (Perplexity):\n{qa_research}\n\n" if qa_research else "")
+            + f"Target Contract Stubs in Repository:\n" + "\n".join(f"- {c}" for c in contract_files) + "\n\n"
             "Generate the complete QATestSuite JSON with 'test_files' and 'ac_mapping' strictly following the schema above. "
             "Ensure test files import directly from the available contract stub files (e.g. from calculator import ...)."
         )

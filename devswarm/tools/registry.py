@@ -64,20 +64,30 @@ class ToolRegistry:
             handler=handler,
         )
 
-    def register_research_tools(self, research_manager: Any) -> None:
-        """Register web research and local document cache search tools."""
+    def register_research_tools(self, research_manager: Any, role: str = "") -> None:
+        """Register role-scoped web research (Perplexity) and local document cache search tools."""
+        from devswarm.research.tools import ROLE_SEARCH_FOCUS
+
+        role_focus = ROLE_SEARCH_FOCUS.get(role, "software engineering best practices")
+        async def role_web_search(query: str, k: int = 5) -> str:
+            return await research_manager.web_search(query, k=k, role=role)
+
+        role_prefix = f"[Role: {role}] " if role else ""
         self.register(
             name="web_search",
-            description="Search the web for technical specifications, documentation, and library references.",
+            description=(
+                f"{role_prefix}Search via Perplexity strictly for {role_focus}. "
+                f"Do not search outside your role domain or duplicate other roles' searches."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "The search query."},
+                    "query": {"type": "string", "description": f"Focused search query for {role_focus}."},
                     "k": {"type": "integer", "description": "Number of results to return (default 5)."},
                 },
                 "required": ["query"],
             },
-            handler=research_manager.web_search,
+            handler=role_web_search if role else research_manager.web_search,
         )
         self.register(
             name="fetch_page",

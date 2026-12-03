@@ -179,14 +179,14 @@ python main.py stop
 ├── main.py                 # CLI entry point (`devswarm`)
 ├── projects/               # Optional gitignored folder for separate target repos
 ├── pyproject.toml          # Package configuration
-└── tests/                  # Automated test suite (176 tests)
+└── tests/                  # Automated test suite (177 tests)
 ```
 
 ---
 
 ## Running Tests
 
-DevSwarm comes with a comprehensive test suite (176 unit & integration tests) covering adapters, multi-agent peer review, Perplexity research, budget reservation, worktrees, and quality gates:
+DevSwarm comes with a comprehensive test suite (177 unit & integration tests) covering adapters, multi-agent peer review, Perplexity research, budget reservation, worktrees, and quality gates:
 
 ```bash
 pytest

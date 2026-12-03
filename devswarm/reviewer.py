@@ -162,6 +162,7 @@ class SwarmReviewer:
         spec_summary: str = "",
         multi_agent: bool = False,
         review_round: int = 1,
+        research_manager: Any = None,
     ) -> ReviewReport:
         """Perform multi-layered peer review on the integration branch diff and gate evidence."""
         active = current_active_model or self.default_model
@@ -200,7 +201,13 @@ class SwarmReviewer:
         # Layer 1 & 2: Parallel Finders + Skeptic Verifier when multi_agent peer review is active
         verified_findings: list[ReviewFinding] = []
         filtered_noise = 0
+        reviewer_research = ""
         if multi_agent and diff.strip():
+            if research_manager is not None:
+                try:
+                    reviewer_research = await research_manager.search_for_role("reviewer", goal, k=3)
+                except Exception as exc:
+                    logger.debug("Reviewer web research skipped: %s", exc)
             candidates = await self._run_parallel_finders(
                 goal=goal,
                 diff=diff,
@@ -244,6 +251,7 @@ class SwarmReviewer:
             f"Goal: {goal}\n"
             f"Review Round: {review_round}\n\n"
             + (f"Specification Summary:\n{spec_summary[:1500]}\n\n" if spec_summary else "")
+            + (f"Reviewer Research Reference (Perplexity):\n{reviewer_research[:1200]}\n\n" if reviewer_research else "")
             + (f"Repository REVIEW.md Policy:\n{review_rules}\n\n" if review_rules else "")
             + f"Deterministic Quality Gates Status: {gate_summary}\n"
             + (f"{gate_feedback[:1500]}\n" if gate_feedback else "")
@@ -257,7 +265,7 @@ class SwarmReviewer:
             system_prompt=system_prompt,
             user_content=user_content,
             schema=ReviewReport.model_json_schema(),
-            max_tokens=2048,
+            max_tokens=4096,
         )
 
         try:

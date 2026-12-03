@@ -197,7 +197,7 @@ async def run_agent_loop(
         role_spec.search_enabled
         or any(t in role_spec.allowed_tools for t in ("web_search", "fetch_page", "search_docs"))
     ):
-        registry.register_research_tools(research_manager)
+        registry.register_research_tools(research_manager, role=role_spec.name)
 
     # Terminal state flags
     is_finished = False

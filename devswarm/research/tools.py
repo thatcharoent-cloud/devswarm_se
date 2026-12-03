@@ -7,6 +7,7 @@ query secret sanitization.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
@@ -18,6 +19,19 @@ from devswarm.research.search_backend import SearchBackend, SearchResult
 from devswarm.research.web_fetcher import WebFetcher
 
 logger = logging.getLogger(__name__)
+
+
+ROLE_SEARCH_FOCUS: dict[str, str] = {
+    "pm": "product requirements, user workflows, acceptance criteria, and functional edge cases",
+    "architect": "software architecture, modular structure, interface contracts, and standard library/stack trade-offs",
+    "qa": "test-first TDD strategies, pytest boundary cases, failure modes, and assertion patterns",
+    "backend": "server-side Python/API implementation, data persistence, concurrency, and error handling",
+    "frontend": "accessible HTML/CSS/JS/React/TypeScript UI components, DOM APIs, and client state",
+    "tester": "unit/integration test patterns, pytest fixtures, mocking, and CLI/HTTP testing",
+    "security": "OWASP vulnerabilities, CWE patterns, input validation, and secret/injection defense",
+    "devops": "Dockerfiles, CI/CD pipelines, GitHub Actions, packaging, and build automation",
+    "reviewer": "code review bug patterns, security pitfalls, and backward-compatibility regressions",
+}
 
 
 class ResearchBudgetExceededError(Exception):
@@ -35,13 +49,17 @@ class ResearchManager:
     backend: SearchBackend
     fetcher: WebFetcher
     docs_index: DocsIndex
-    max_searches: int = 10
+    max_searches: int = 30
+    per_role_max_searches: int = 5
     max_fetches: int = 15
     max_fetch_bytes: int = 1_000_000
 
     searches_done: int = 0
     fetches_done: int = 0
     fetch_bytes_done: int = 0
+    searches_by_role: dict[str, int] = field(default_factory=dict)
+    _query_cache: dict[tuple[str, int], str] = field(default_factory=dict, repr=False)
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     # Secret patterns blocked from search queries
     secret_patterns: list[re.Pattern[str]] = field(
@@ -62,36 +80,61 @@ class ResearchManager:
                     "Search query blocked: contains sensitive API key or secret pattern."
                 )
 
-    async def web_search(self, query: str, k: int = 5) -> str:
-        """Execute web search, enforce caps, index results, and return markdown."""
-        if self.searches_done >= self.max_searches:
-            raise ResearchBudgetExceededError(
-                f"MAX_SEARCHES ({self.max_searches}) reached for this run."
-            )
-
+    async def web_search(self, query: str, k: int = 5, role: str = "") -> str:
+        """Execute web search, enforce caps/concurrency lock, deduplicate queries, index results."""
         self.validate_query(query)
-        self.searches_done += 1
+        cache_key = (query.lower().strip(), k)
+
+        async with self._lock:
+            if cache_key in self._query_cache:
+                return self._query_cache[cache_key]
+
+            if self.searches_done >= self.max_searches:
+                raise ResearchBudgetExceededError(
+                    f"MAX_SEARCHES ({self.max_searches}) reached for this run."
+                )
+            if role:
+                used = self.searches_by_role.get(role, 0)
+                if used >= self.per_role_max_searches:
+                    # Fall back cleanly to local cached docs instead of failing the agent
+                    cached_fallback = self.search_docs(query, k=k)
+                    return (
+                        f"Per-role search cap ({self.per_role_max_searches}) reached for role '{role}'. "
+                        f"Using cached documentation instead:\n{cached_fallback}"
+                    )
+                self.searches_by_role[role] = used + 1
+
+            self.searches_done += 1
 
         results = await self.backend.search(query, k=k)
         if not results:
             return f"No search results found for query: '{query}'"
 
         now_iso = datetime.now(timezone.utc).isoformat()
-
-        # Cache results into docs_index
-        for r in results:
-            self.docs_index.insert_document(
-                url=r.url,
-                title=r.title,
-                snippet=r.snippet,
-                retrieved_at=now_iso,
-            )
-
-        lines = [f"### Web Search Results for: `{query}`\n"]
+        role_tag = f" [{role}]" if role else ""
+        lines = [f"### Web Search Results{role_tag} for: `{query}`\n"]
         for i, r in enumerate(results, 1):
             lines.append(f"{i}. [{r.title}]({r.url})\n   {r.snippet}\n")
+        formatted = "\n".join(lines)
 
-        return "\n".join(lines)
+        async with self._lock:
+            for r in results:
+                self.docs_index.insert_document(
+                    url=r.url,
+                    title=r.title,
+                    snippet=r.snippet,
+                    retrieved_at=now_iso,
+                )
+            self._query_cache[cache_key] = formatted
+
+        return formatted
+
+    async def search_for_role(self, role: str, topic: str, k: int = 4) -> str:
+        """Execute a role-scoped Perplexity search focused strictly on that role's domain."""
+        focus = ROLE_SEARCH_FOCUS.get(role, "software engineering best practices")
+        clean_topic = " ".join(topic.strip().split())[:180]
+        role_query = f"{clean_topic} — focus strictly on {focus}"
+        return await self.web_search(role_query, k=k, role=role)
 
     async def fetch_page(self, url: str) -> str:
         """Fetch web page, sanitize HTML, wrap in untrusted delimiter, and track bytes."""
