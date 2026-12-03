@@ -266,10 +266,15 @@ class PipelineController:
         arch_file.write_text(arch_md, encoding="utf-8")
         arch_json_file.write_text(self.design.model_dump_json(indent=2), encoding="utf-8")
 
-        # Write contract stubs into target repository
+        # Write contract stubs into target repository (NEVER overwrite existing working source files)
         for contract in self.design.contracts:
             target_path = self.repo_path / contract.path
             target_path.parent.mkdir(parents=True, exist_ok=True)
+            if target_path.exists():
+                existing = target_path.read_text(encoding="utf-8", errors="ignore").strip()
+                if existing and "NotImplementedError" not in existing:
+                    logger.info("Preserving existing non-stub file '%s' (contract recorded in architecture.md)", contract.path)
+                    continue
             target_path.write_text(contract.content, encoding="utf-8")
 
         self._reconcile_package_structure()
@@ -491,14 +496,20 @@ class PipelineController:
                         except Exception as exc:
                             logger.warning("Could not remove invalid directory %s: %s", p.name, exc)
 
+        non_python_dirs = {
+            "tests", "docs", "static", "assets", "public", "templates",
+            "frontend", "ui", "dist", "build", "node_modules", ".github", ".swarm",
+        }
         pkg_names = set()
         for item in (self.design.folder_structure or []):
             # Take only the first token before spaces or dashes
             clean = item.strip().split()[0].replace("\\", "/").rstrip("/")
             if "/" in clean:
                 clean = clean.split("/")[0]
-            if clean.isidentifier() and clean not in ("tests", "docs", ".github", ".swarm") and not clean.endswith(".py"):
-                pkg_names.add(clean)
+            if clean.isidentifier() and clean not in non_python_dirs and not clean.endswith(".py"):
+                # Only treat as a Python package if a contract explicitly resides under <clean>/
+                if any(Path(c.path).parts and Path(c.path).parts[0] == clean for c in (self.design.contracts or [])):
+                    pkg_names.add(clean)
 
         for pkg in pkg_names:
             pkg_dir = self.repo_path / pkg

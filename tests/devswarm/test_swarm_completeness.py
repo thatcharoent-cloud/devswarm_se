@@ -323,3 +323,71 @@ def test_dashboard_data_provider_lists_runs_and_details(tmp_path: Path) -> None:
     assert detail is not None
     assert detail["pr_md"] == "# PR"
     assert len(detail["tasks"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_architect_preserves_existing_working_files_and_static_dirs(tmp_path: Path) -> None:
+    import json
+    from devswarm.pipeline import PipelineController
+    from devswarm.platform.events import EventLog
+    from devswarm.providers.base import BaseProvider, ProviderResponse, TokenUsage
+
+    repo = tmp_path / "repo"
+    (repo / "static").mkdir(parents=True)
+    (repo / "api.py").write_text("def existing_endpoint():\n    return {'ok': True}\n", encoding="utf-8")
+    (repo / "static" / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    class FakeArchProvider(BaseProvider):
+        def __init__(self) -> None:
+            super().__init__(name="fake_arch")
+
+        async def chat(self, model, messages, **kwargs):
+            payload = {
+                "stack_decision": "Python WSGI + HTML",
+                "stack_justification": "Zero deps",
+                "sources_cited": [],
+                "folder_structure": ["api.py", "static/index.html", "helpers.py"],
+                "data_models": [],
+                "components": [],
+                "contracts": [
+                    {
+                        "path": "api.py",
+                        "content": "def existing_endpoint():\n    raise NotImplementedError\n",
+                        "description": "Stub that must NOT clobber existing api.py",
+                    },
+                    {
+                        "path": "helpers.py",
+                        "content": "def new_helper():\n    raise NotImplementedError\n",
+                        "description": "New module stub",
+                    },
+                ],
+                "adrs": [],
+                "security_considerations": [],
+                "implementer_constraints": [],
+            }
+            return ProviderResponse(
+                content=json.dumps(payload),
+                model=model,
+                usage=TokenUsage(input_tokens=20, output_tokens=20),
+            )
+
+        async def list_models(self):
+            return []
+
+        async def health_check(self):
+            return True
+
+    run_dir = tmp_path / ".swarm" / "runs" / "r1"
+    ctrl = PipelineController(
+        run_id="r1",
+        repo_path=repo,
+        artifacts_dir=run_dir / "artifacts",
+        event_log=EventLog(run_dir=run_dir, run_id="r1"),
+        sandbox=MockSandbox(),
+    )
+    await ctrl.run_architect_stage(FakeArchProvider(), "test-model", "Add helpers", "repo_map")
+
+    # Existing working api.py MUST NOT be overwritten; new stub helpers.py IS written; static/ gets no __init__.py
+    assert "return {'ok': True}" in (repo / "api.py").read_text(encoding="utf-8")
+    assert "NotImplementedError" in (repo / "helpers.py").read_text(encoding="utf-8")
+    assert not (repo / "static" / "__init__.py").exists()
