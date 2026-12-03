@@ -894,7 +894,10 @@ class DevOrchestrator:
                         )
 
                 if not gate_res.passed:
-                    if await self._try_auto_replan(current_task, f"Quality gates failed: {gate_res.summary}"):
+                    failure_detail = f"Quality gates failed: {gate_res.summary}"
+                    if diag:
+                        failure_detail += f"\nDiagnostics:\n{diag[:1000]}"
+                    if await self._try_auto_replan(current_task, failure_detail):
                         return task_res
                     self.task_queue.set_state(
                         current_task.id,
@@ -1342,8 +1345,12 @@ class DevOrchestrator:
         prompt = (
             f"Task '{failed_task.id}' ({failed_task.title}) failed with: {failure_reason}\n"
             f"Original description: {failed_task.description[:800]}\n"
-            f"Write scope: {failed_task.write_scope}\n\n"
+            f"Write scope: {failed_task.write_scope}\n"
+            f"Test scope: {failed_task.test_scope}\n\n"
             "Split this into 2 smaller, focused sequential subtasks so each fits easily within turn limits.\n"
+            "CONSTRAINTS:\n"
+            "1. Both subtasks are strictly confined to Write scope above — NEVER invent or require editing files outside Write scope.\n"
+            "2. Never tell Subtask 1 'do not create <file>' if <file> is the only file in Write scope / Test scope; instead, have Subtask 1 create the initial working core in that file and Subtask 2 extend it.\n"
             'Return ONLY JSON: {"subtasks": [{"title": "...", "description": "..."}, {"title": "...", "description": "..."}]}'
         )
         try:
@@ -1361,10 +1368,20 @@ class DevOrchestrator:
             if not isinstance(items, list) or len(items) < 2:
                 return False
 
+            sub1_desc = str(items[0].get("description", failed_task.description))
+            sub1_desc_lower = sub1_desc.lower()
             missing_tests = [
                 t for t in failed_task.test_scope
-                if not (self.repo_path / t).exists() and t not in failed_task.write_scope
+                if not (self.repo_path / t).exists()
+                and (
+                    t not in failed_task.write_scope
+                    or f"not create {t}".lower() in sub1_desc_lower
+                    or f"not add {t}".lower() in sub1_desc_lower
+                    or "do not create tests/" in sub1_desc_lower
+                    or "do not add tests yet" in sub1_desc_lower
+                )
             ]
+            sub1_write_scope = [w for w in failed_task.write_scope if w not in missing_tests]
             sub1_test_scope = [t for t in failed_task.test_scope if t not in missing_tests]
             sub2_write_scope = list(dict.fromkeys(list(failed_task.write_scope) + missing_tests))
 
@@ -1372,10 +1389,10 @@ class DevOrchestrator:
                 id=f"{failed_task.id}_part1",
                 title=str(items[0].get("title", f"{failed_task.title} (Part 1)"))[:120],
                 role=failed_task.role,
-                description=str(items[0].get("description", failed_task.description)),
+                description=sub1_desc,
                 acceptance_criteria=failed_task.acceptance_criteria,
                 depends_on=list(failed_task.depends_on),
-                write_scope=list(failed_task.write_scope),
+                write_scope=sub1_write_scope,
                 read_scope=list(failed_task.read_scope),
                 test_scope=sub1_test_scope,
                 risk_level=failed_task.risk_level,

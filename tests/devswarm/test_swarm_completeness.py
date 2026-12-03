@@ -484,3 +484,67 @@ def test_resolve_task_test_scope_skips_unwritable_missing_tests(tmp_path: Path) 
         test_scope=["tests/test_todo_model.py"],
     )
     assert orch._resolve_task_test_scope(t_with_test, repo) == ["tests/test_todo_model.py"]
+
+
+@pytest.mark.asyncio
+async def test_auto_replan_drops_deferred_missing_test_scope(tmp_path: Path) -> None:
+    """When _try_auto_replan defers creating a test file in part1, part1 drops it from write/test scope."""
+    import json
+    from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.providers.base import BaseProvider, ProviderResponse
+
+    class DummyProvider(BaseProvider):
+        async def health_check(self) -> bool:
+            return True
+
+        async def list_models(self) -> list[str]:
+            return ["dummy"]
+
+        async def chat(self, model, messages, tools=None, response_format=None, temperature=0.1, max_tokens=1500):
+            payload = {
+                "subtasks": [
+                    {
+                        "title": "Verify existing suite",
+                        "description": "Run tests. Do NOT create tests/test_integration.py yet.",
+                    },
+                    {
+                        "title": "Add integration tests",
+                        "description": "Create tests/test_integration.py and run it.",
+                    },
+                ]
+            }
+            return ProviderResponse(content=json.dumps(payload), model=model)
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_todo.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+
+    orch = DevOrchestrator(
+        repo_path=repo,
+        goal="Integration tests",
+        client=DummyProvider(name="dummy"),
+        sandbox=MockSandbox(),
+        swarm_dir=tmp_path / ".swarm",
+        mock_mode=False,
+    )
+    t7 = SwarmTask(
+        id="T7",
+        title="Integration test",
+        role="tester",
+        description="Create tests/test_integration.py",
+        write_scope=["tests/test_integration.py"],
+        test_scope=["tests/test_integration.py"],
+    )
+    orch.task_queue.add_tasks([t7])
+
+    ok = await orch._try_auto_replan(t7, "Quality gates failed: exit code 1")
+    assert ok is True
+
+    part1 = orch.task_queue.get_task("T7_part1")
+    part2 = orch.task_queue.get_task("T7_part2")
+    assert part1 is not None and part2 is not None
+    assert "tests/test_integration.py" not in part1.test_scope
+    assert "tests/test_integration.py" not in part1.write_scope
+    assert orch._resolve_task_test_scope(part1, repo) is None
+    assert "tests/test_integration.py" in part2.write_scope
+    assert "tests/test_integration.py" in part2.test_scope
