@@ -94,11 +94,11 @@ Open `.env` and configure your LLM API key (e.g. `SILICONFLOW_API_KEY=...`, `OPE
 ### 3. Step-by-Step Usage Workflow
 
 #### Step 1: Start a Run on Your Target Repo
-Point DevSwarm at any Git repository (clean `main` branch) and give it a goal:
+Point DevSwarm at any Git repository (clean `main` branch) and give it a goal. You can store target repositories anywhere—or keep them inside `projects/<app_name>` (gitignored by DevSwarm so each project keeps its own separate Git repo):
 
 ```bash
 python main.py \
-  --repo /path/to/your/project \
+  --repo projects/my_app \
   --goal "Add priority filtering and unit tests" \
   --roles pm,architect,qa,reviewer,backend,frontend,tester \
   --auto-approve-design \
@@ -177,15 +177,16 @@ python main.py stop
 │   ├── research/           # Perplexity / SearXNG / Brave backends, SSRF fetcher, verifier
 │   └── reviewer.py         # Parallel finders + skeptic verifier peer-review pipeline
 ├── main.py                 # CLI entry point (`devswarm`)
+├── projects/               # Optional gitignored folder for separate target repos
 ├── pyproject.toml          # Package configuration
-└── tests/                  # Automated test suite (175 tests)
+└── tests/                  # Automated test suite (176 tests)
 ```
 
 ---
 
 ## Running Tests
 
-DevSwarm comes with a comprehensive test suite (175 unit & integration tests) covering adapters, multi-agent peer review, Perplexity research, budget reservation, worktrees, and quality gates:
+DevSwarm comes with a comprehensive test suite (176 unit & integration tests) covering adapters, multi-agent peer review, Perplexity research, budget reservation, worktrees, and quality gates:
 
 ```bash
 pytest
