@@ -1,5 +1,5 @@
 """
-devswarm.research.search_backend — Search backend adapters (Fake, SearXNG, Brave).
+devswarm.research.search_backend — Search backend adapters (Perplexity, SearXNG, Brave, Fake).
 
 Provides a unified interface for web search across local and cloud backends.
 """
