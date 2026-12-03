@@ -91,44 +91,68 @@ cp .env.example .env
 
 Open `.env` and configure your LLM API key (e.g. `SILICONFLOW_API_KEY=...`, `OPENAI_API_KEY=...`) and `PERPLEXITY_API_KEY=...` for live technical research (`SEARCH_BACKEND=perplexity`).
 
-### 3. Run on a Project
+### 3. Step-by-Step Usage Workflow
 
-Point DevSwarm at any target repository and tell it what you want built:
+#### Step 1: Start a Run on Your Target Repo
+Point DevSwarm at any Git repository (clean `main` branch) and give it a goal:
 
 ```bash
-python main.py --repo /path/to/your/project --goal "Implement a rate limiter middleware with tests"
+python main.py \
+  --repo /path/to/your/project \
+  --goal "Add priority filtering and unit tests" \
+  --roles pm,architect,qa,reviewer,backend,frontend,tester \
+  --auto-approve-design \
+  --cloud-sees-code \
+  --unsafe-local-exec
 ```
 
 Useful flags:
 - `--interactive`: Lets the PM ask you clarifying questions before generating the spec.
-- `--roles pm,architect,qa,reviewer,backend,tester`: Pick which roles to run (add `frontend`, `security`, or `devops` for full-stack/audit/CI projects).
-- `--auto-approve-design`: Automatically approve Gate 2 for low-risk runs.
-- `--cloud-sees-code`: Allows the reviewer agent to inspect diffs when using cloud models.
-- `--unsafe-local-exec`: Runs quality checks directly on your host shell instead of Docker.
+- `--roles ...`: Pick which specialists run (`pm,architect,qa,reviewer,backend,frontend,tester,security,devops`).
+- `--auto-approve-design`: Auto-approves Gate 2 (Architecture Design) for low-risk runs.
+- `--cloud-sees-code`: Allows cloud reviewers/coders to inspect diffs and source files.
+- `--unsafe-local-exec`: Runs quality gates directly on your host shell instead of Docker.
 
----
+*(Optional)* Add a `REVIEW.md` file in your target repo to give the peer-reviewers repository-specific rules and suppress style nits.
 
-## Human Approval & Control
-
-DevSwarm gives you full control at every stage:
+#### Step 2: Approve Gate 1 (Specification) & Resume
+When `pm` is enabled, the run pauses after generating `.swarm/runs/<run_id>/artifacts/spec.md`:
 
 ```bash
-# Launch the built-in Web UI dashboard (http://127.0.0.1:8787)
+# Review the generated spec
+cat .swarm/runs/<run_id>/artifacts/spec.md
+
+# Approve Gate 1 and resume execution
+python main.py approve-spec <run_id>
+python main.py --resume <run_id> \
+  --roles pm,architect,qa,reviewer,backend,frontend,tester \
+  --auto-approve-design --cloud-sees-code --unsafe-local-exec
+```
+
+*(If you did not pass `--auto-approve-design`, it also pauses at Gate 2 so you can inspect `architecture.md` and run `python main.py approve-design <run_id>` before resuming.)*
+
+#### Step 3: Monitor & Review the Generated PR
+Once the Architect (with Perplexity research), QA RED-check, parallel coding tasks, and multi-agent Peer Review finish, DevSwarm creates `.swarm/runs/<run_id>/PR.md` on branch `swarm/<run_id>`.
+
+```bash
+# Option A: Open the Web UI dashboard (http://127.0.0.1:8787) to inspect specs, tasks, and PRs
 python main.py ui
 
-# Check the status of current runs in terminal
+# Option B: Review in terminal
 python main.py status
-
-# Inspect the generated PR
 cat .swarm/runs/<run_id>/PR.md
+git -C /path/to/your/project diff main..swarm/<run_id>
+```
 
-# Approve and merge the changes into main
+#### Step 4: Approve & Merge (or Reject)
+```bash
+# Merge the verified integration branch into main
 python main.py approve --run-id <run_id>
 
-# Reject with feedback
+# Or reject with recorded feedback
 python main.py reject --run-id <run_id> --reason "Add more edge case tests"
 
-# Emergency kill switch (halts all agent loops immediately)
+# Emergency kill switch (halts running agents cleanly)
 python main.py stop
 ```
 
