@@ -400,7 +400,7 @@ class DevOrchestrator:
             "7. Output valid JSON matching the schema.\n"
             "8. STDLIB ONLY: Use ONLY standard Python library unless the user explicitly requested external frameworks.\n"
             "9. CONTRACT COVERAGE: Every interface contract stub file listed below MUST be owned in write_scope by at least one implementation task so no NotImplementedError stubs remain.\n"
-            "10. TEST SCOPING: Populate `test_scope` on each task with ONLY the test files verifying that task's own modules (leaving full-suite checks to the final tester task).\n\n"
+            "10. TEST SCOPING: Populate `test_scope` on each task ONLY with test files that already exist in the repository OR are explicitly included in that task's (or an upstream dependency's) `write_scope` (leaving full-suite checks to the final tester task).\n\n"
             f"{repo_map}\n"
         )
 
@@ -777,11 +777,7 @@ class DevOrchestrator:
                 self.event_log.emit("gates_start", task_id=current_task.id, role=current_task.role)
                 print(f"🔍 Running deterministic quality gates for [{current_task.id}]...")
 
-                test_scope = current_task.test_scope or None
-                if test_scope is None and any(w.startswith("tests/") for w in current_task.write_scope):
-                    test_scope = [w for w in current_task.write_scope if w.startswith("tests/")]
-                elif test_scope is None:
-                    test_scope = self._infer_task_test_scope(current_task, session.worktree_path)
+                test_scope = self._resolve_task_test_scope(current_task, session.worktree_path)
 
                 gate_res = await self.gate_runner.run_suite(
                     worktree_dir=session.worktree_path,
@@ -1279,6 +1275,23 @@ class DevOrchestrator:
 
         return res
 
+    def _resolve_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
+        """Resolve valid gate test targets for a task without crashing on unwritable missing test files."""
+        writable = set(task.write_scope)
+        if task.test_scope:
+            valid = [
+                t for t in task.test_scope
+                if (worktree_path / t).exists() or t in writable
+            ]
+            if valid:
+                return valid
+
+        writable_tests = [w for w in task.write_scope if w.startswith("tests/")]
+        if writable_tests:
+            return writable_tests
+
+        return self._infer_task_test_scope(task, worktree_path)
+
     def _infer_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
         """Infer targeted test files for an intermediate task when other tasks are still pending."""
         if task.role == "tester":
@@ -1348,6 +1361,13 @@ class DevOrchestrator:
             if not isinstance(items, list) or len(items) < 2:
                 return False
 
+            missing_tests = [
+                t for t in failed_task.test_scope
+                if not (self.repo_path / t).exists() and t not in failed_task.write_scope
+            ]
+            sub1_test_scope = [t for t in failed_task.test_scope if t not in missing_tests]
+            sub2_write_scope = list(dict.fromkeys(list(failed_task.write_scope) + missing_tests))
+
             sub1 = SwarmTask(
                 id=f"{failed_task.id}_part1",
                 title=str(items[0].get("title", f"{failed_task.title} (Part 1)"))[:120],
@@ -1357,7 +1377,7 @@ class DevOrchestrator:
                 depends_on=list(failed_task.depends_on),
                 write_scope=list(failed_task.write_scope),
                 read_scope=list(failed_task.read_scope),
-                test_scope=list(failed_task.test_scope),
+                test_scope=sub1_test_scope,
                 risk_level=failed_task.risk_level,
                 minutes_budget=failed_task.minutes_budget,
             )
@@ -1368,7 +1388,7 @@ class DevOrchestrator:
                 description=str(items[1].get("description", failed_task.description)),
                 acceptance_criteria=failed_task.acceptance_criteria,
                 depends_on=[sub1.id],
-                write_scope=list(failed_task.write_scope),
+                write_scope=sub2_write_scope,
                 read_scope=list(failed_task.read_scope),
                 test_scope=list(failed_task.test_scope),
                 risk_level=failed_task.risk_level,

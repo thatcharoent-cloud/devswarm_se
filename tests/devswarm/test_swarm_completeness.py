@@ -434,3 +434,53 @@ async def test_all_roles_have_isolated_role_scoped_research(tmp_path: Path) -> N
     assert ws_tool is not None
     assert "[Role: frontend]" in ws_tool.description
     assert "UI components" in ws_tool.description
+
+
+def test_resolve_task_test_scope_skips_unwritable_missing_tests(tmp_path: Path) -> None:
+    """Missing test_scope files not in write_scope fall back to existing matching tests instead of pytest exit code 4."""
+    from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.llm.mock_llm import MockLLM
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "todo.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "tests" / "test_todo.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+
+    orch = DevOrchestrator(
+        repo_path=repo,
+        goal="Extend model",
+        client=MockLLM(),
+        sandbox=MockSandbox(),
+        swarm_dir=tmp_path / ".swarm",
+        mock_mode=True,
+    )
+    t_impl = SwarmTask(
+        id="T2",
+        title="Extend model",
+        role="backend",
+        description="Update todo.py",
+        write_scope=["todo.py", "api_helpers.py"],
+        test_scope=["tests/test_todo_model.py"],
+    )
+    t_next = SwarmTask(
+        id="T3",
+        title="Next task",
+        role="backend",
+        description="Pending",
+        write_scope=["api.py"],
+    )
+    orch.task_queue.add_tasks([t_impl, t_next])
+
+    # Unwritable missing test_scope file falls back to existing matching tests/test_todo.py
+    assert orch._resolve_task_test_scope(t_impl, repo) == ["tests/test_todo.py"]
+
+    # If the new test file IS in write_scope, keep it so gates verify it gets created
+    t_with_test = SwarmTask(
+        id="T2_part2",
+        title="Add tests",
+        role="backend",
+        description="Create tests/test_todo_model.py",
+        write_scope=["todo.py", "tests/test_todo_model.py"],
+        test_scope=["tests/test_todo_model.py"],
+    )
+    assert orch._resolve_task_test_scope(t_with_test, repo) == ["tests/test_todo_model.py"]
