@@ -43,7 +43,8 @@ from devswarm.platform.sandbox import DockerSandbox, MockSandbox
 
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    # Override inherited shell/IDE env vars so keys edited in .env take effect.
+    load_dotenv(override=True)
 except ImportError:
     pass
 
