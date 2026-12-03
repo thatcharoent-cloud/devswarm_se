@@ -285,6 +285,7 @@ class DockerSandbox(Sandbox):
         env["PATH"] = f"{py_bin_dir}:{env.get('PATH', '')}"
         cwd_str = str(cwd.resolve())
         env["PYTHONPATH"] = f"{cwd_str}:{cwd_str}/src:{env.get('PYTHONPATH', '')}".rstrip(":")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
 
         # If command uses python CLI utilities, map to active Python interpreter
         cmd_to_run = command

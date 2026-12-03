@@ -164,6 +164,26 @@ class PRGenerator:
         if unresolved_issues:
             unresolved_section = "\n### Unresolved Issues & Open Questions\n" + "\n".join(f"- ❓ {q}" for q in unresolved_issues) + "\n"
 
+        # Inline Peer Review Findings Table
+        findings_section = ""
+        findings_list = getattr(review_report, "findings", None) or []
+        if findings_list:
+            f_rows = []
+            for f in findings_list:
+                sev_badge = f"`{f.severity.upper()}`"
+                loc = f"`{f.file}:{f.line}`"
+                f_rows.append(f"| {sev_badge} | `{f.category}` | {loc} | **{f.title}**: {f.description} |")
+            findings_section = (
+                "\n### Inline Peer-Review Findings\n"
+                "| Severity | Category | Location | Details |\n"
+                "|:---:|:---:|---|---|\n"
+                + "\n".join(f_rows)
+                + "\n"
+            )
+
+        review_rounds = getattr(review_report, "review_rounds", 1)
+        filtered_noise = getattr(review_report, "filtered_noise_count", 0)
+
         has_cloud = bool(role_telemetry and any(r.get("provider", "ollama") != "ollama" for r in role_telemetry))
         has_local = bool(role_telemetry and any(r.get("provider", "ollama") == "ollama" for r in role_telemetry)) or not has_cloud
         if has_cloud and has_local:
@@ -202,6 +222,7 @@ class PRGenerator:
 
 ## 4. Senior Reviewer Evaluation
 - **Verdict:** `{review_report.verdict}` (Confidence: {review_report.confidence_score * 100:.0f}%)
+- **Peer Review Convergence:** {review_rounds} round(s) ({filtered_noise} low-signal/unverified candidate(s) filtered)
 - **Security Assessment:** {review_report.security_assessment}
 
 ### Strengths
@@ -209,7 +230,7 @@ class PRGenerator:
 
 ### Considerations & Concerns
 {concerns_list}
-{unresolved_section}{trace_section}
+{findings_section}{unresolved_section}{trace_section}
 ---
 
 ## Resource & Telemetry Accounting

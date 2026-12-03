@@ -72,7 +72,7 @@ from devswarm.providers.base import BaseProvider, ChatMessage
 from devswarm.traceability import TraceabilityMatrix
 from devswarm.pipeline import PipelineController, GatePausedException
 from devswarm.agents.qa_schema import QATestSuite
-from devswarm.research import DocsIndex, ResearchManager, WebFetcher, create_search_backend
+from devswarm.research import DocsIndex, ResearchManager, SourceVerifier, WebFetcher, create_search_backend
 
 logger = logging.getLogger(__name__)
 
@@ -650,6 +650,21 @@ class DevOrchestrator:
             swarm_tasks.append(st)
 
         self.task_queue.add_tasks(swarm_tasks)
+        if pipeline_ctrl.design:
+            self.memory.record(
+                "architecture",
+                "stack_decision",
+                f"{pipeline_ctrl.design.stack_decision}: {pipeline_ctrl.design.stack_justification[:300]}",
+                source_task="architect",
+            )
+        if pipeline_ctrl.spec:
+            qa_map = pipeline_ctrl.test_suite.ac_mapping if pipeline_ctrl.test_suite else None
+            self.traceability = TraceabilityMatrix.create_from_spec(
+                spec=pipeline_ctrl.spec,
+                planned_tasks=plan.tasks,
+                qa_mapping=qa_map,
+                waived_acs=self.waived_acs,
+            )
         print(f"📋 Plan generated: {len(swarm_tasks)} tasks scheduled in dependency order.")
 
         # 5. Sequential Execution Loop (LLM_CONCURRENCY=1)
@@ -915,6 +930,12 @@ class DevOrchestrator:
                         TaskState.DONE,
                         result_summary=f"Completed, passed gates, and merged ({gate_res.summary})",
                     )
+                    self.memory.record(
+                        "convention",
+                        f"task_{current_task.id}",
+                        f"{current_task.title} -> modified {current_task.write_scope} ({gate_res.summary})",
+                        source_task=current_task.id,
+                    )
                     self.event_log.emit("task_done", task_id=current_task.id, role=current_task.role)
                     print(f"✅ Task [{current_task.id}] passed quality gates and merged into {self.worktrees.integration_branch}")
                     return task_res
@@ -955,7 +976,13 @@ class DevOrchestrator:
             self.event_log.emit("run_needs_human", args={"integration_branch": self.worktrees.integration_branch})
             return 1
 
-        # Generate Senior Review and Pull Request artifact
+        # Run cumulative quality gates FIRST so Peer Reviewer evaluates verified test/lint/security evidence
+        cum_gate_res = await self.gate_runner.run_suite(
+            worktree_dir=self.repo_path,
+            modified_files=[],
+        )
+
+        # Generate Senior Peer Review (Parallel Finders + Skeptic Verifier) with bounded convergence loop
         rev_prov, rev_model, _, _, _ = self.provider_registry.get_role_binding("reviewer")
         use_cloud_reviewer = "reviewer" in self.enabled_roles and rev_prov.name != "ollama"
         prov = rev_prov if use_cloud_reviewer else (self.client if isinstance(self.client, BaseProvider) else None)
@@ -970,20 +997,92 @@ class DevOrchestrator:
             num_ctx=self.num_ctx,
         )
 
+        spec_path = self.run_dir / "artifacts" / "spec.md"
+        spec_summary = spec_path.read_text(encoding="utf-8")[:1500] if spec_path.exists() else ""
+        is_mock_run = self.mock_mode or (hasattr(self.client, "__class__") and self.client.__class__.__name__ == "MockLLM")
+        max_review_rounds = int(os.getenv("MAX_REVIEW_ROUNDS", 2))
+
         task_summaries = [t.to_dict() for t in all_tasks]
+        review_round = 1
         review_report = await reviewer.review_run(
             goal=self.goal,
             base_commit=self.worktrees.base_commit,
             integration_branch=self.worktrees.integration_branch,
             task_summaries=task_summaries,
             current_active_model=self.model,
+            gate_result=cum_gate_res,
+            spec_summary=spec_summary,
+            multi_agent=not is_mock_run,
+            review_round=review_round,
         )
 
-        # Run final quality gate evaluation on the cumulative integration branch
-        cum_gate_res = await self.gate_runner.run_suite(
-            worktree_dir=self.repo_path,
-            modified_files=[],
-        )
+        while (
+            not is_mock_run
+            and (review_report.verdict == "REQUEST_CHANGES" or not cum_gate_res.passed)
+            and review_round <= max_review_rounds
+        ):
+            fix_files: list[str] = []
+            for finding in review_report.findings:
+                if finding.severity == "important" and finding.file and finding.file != "unknown":
+                    if finding.file not in fix_files:
+                        fix_files.append(finding.file)
+            if not fix_files:
+                for t in all_tasks:
+                    for ws in t.write_scope:
+                        if ws not in fix_files:
+                            fix_files.append(ws)
+            fix_files = fix_files[: self.max_files_per_task]
+            if not fix_files:
+                break
+
+            issues_text = "\n".join(
+                f"- [{f.file}:{f.line}] ({f.severity}) {f.title}: {f.description} | Suggestion: {f.suggestion}"
+                for f in review_report.findings
+                if f.severity == "important"
+            )
+            if not issues_text:
+                issues_text = "\n".join(f"- {c}" for c in review_report.concerns) or cum_gate_res.feedback_prompt
+
+            remediation_id = f"review_fix_{review_round}"
+            print(f"\n🔧 Peer Review requested changes (round {review_round}/{max_review_rounds}). Running remediation [{remediation_id}]...")
+            self.event_log.emit("review_remediation_start", task_id=remediation_id, args={"round": review_round, "files": fix_files})
+
+            remediation_task = SwarmTask(
+                id=remediation_id,
+                title=f"Address peer review findings (Round {review_round})",
+                role="backend",
+                description=(
+                    f"Fix the verified peer-review findings and/or failing cumulative gates without introducing unrelated changes:\n\n"
+                    f"{issues_text}\n\n"
+                    + (f"Gate Feedback:\n{cum_gate_res.feedback_prompt[:1500]}" if not cum_gate_res.passed else "")
+                ),
+                acceptance_criteria=["Resolve all important peer-review defects", "Pass all quality gates"],
+                write_scope=fix_files,
+                minutes_budget=10.0,
+            )
+            self.task_queue.add_tasks([remediation_task])
+            fix_res = await self._execute_single_task(remediation_task)
+            if not getattr(fix_res, "success", False):
+                break
+
+            all_tasks = self.task_queue.get_all_tasks()
+            task_summaries = [t.to_dict() for t in all_tasks]
+            cum_gate_res = await self.gate_runner.run_suite(
+                worktree_dir=self.repo_path,
+                modified_files=[],
+            )
+            review_round += 1
+            review_report = await reviewer.review_run(
+                goal=self.goal,
+                base_commit=self.worktrees.base_commit,
+                integration_branch=self.worktrees.integration_branch,
+                task_summaries=task_summaries,
+                current_active_model=self.model,
+                gate_result=cum_gate_res,
+                spec_summary=spec_summary,
+                multi_agent=True,
+                review_round=review_round,
+            )
 
         # Collect cloud telemetry and accounting for PR across all active roles
         role_telemetry = []
@@ -1022,9 +1121,30 @@ class DevOrchestrator:
                 "bytes_sent": getattr(self.outbound_filter, "total_bytes_sent", 0) if hasattr(self, "outbound_filter") else 0,
             }
 
+        # Update TraceabilityMatrix from cumulative test execution
         trace_md = ""
+        unresolved_issues: list[str] = []
         if hasattr(self, "traceability") and self.traceability:
+            test_gate = cum_gate_res.results.get("test")
+            test_out = (test_gate.stdout + "\n" + test_gate.stderr) if test_gate else ""
+            test_rc = test_gate.exit_code if test_gate else (0 if cum_gate_res.passed else 1)
+            self.traceability.update_test_results(test_out, test_rc)
+            ready, unresolved_issues = self.traceability.is_review_ready()
+            if not ready and unresolved_issues:
+                self.event_log.emit("traceability_incomplete", args={"unresolved": unresolved_issues})
             trace_md = self.traceability.render_matrix_markdown()
+
+        # Verify research citations from architecture.md via SourceVerifier
+        sources_cited: list[dict[str, str]] = []
+        arch_md_path = self.run_dir / "artifacts" / "architecture.md"
+        if arch_md_path.exists():
+            docs_idx = self.research_manager.docs_index if getattr(self, "research_manager", None) else None
+            verifier = SourceVerifier(docs_index=docs_idx)
+            verifications = verifier.verify_all(arch_md_path.read_text(encoding="utf-8", errors="ignore"))
+            sources_cited = [
+                {"title": v.title, "url": v.url, "status": v.status}
+                for v in verifications
+            ]
 
         pr_file = PRGenerator.generate(
             run_id=self.run_id,
@@ -1039,7 +1159,9 @@ class DevOrchestrator:
             output_dir=self.run_dir,
             traceability_markdown=trace_md,
             role_telemetry=role_telemetry,
+            sources_cited=sources_cited or None,
             cloud_accounting=cloud_accounting,
+            unresolved_issues=unresolved_issues or None,
         )
 
         print(f"\n🎉 All swarm tasks processed! Integration branch: {self.worktrees.integration_branch}")
@@ -1072,8 +1194,11 @@ class DevOrchestrator:
             role_spec = RoleSpec(name=task.role, enabled=True)
 
         desc = task.description
+        mem_summary = self.memory.get_summary(max_chars=1200) if hasattr(self, "memory") and self.memory else ""
+        if mem_summary:
+            desc = f"{desc}\n\n{mem_summary}"
         if additional_instructions:
-            desc = f"{task.description}\n\nREPAIR INSTRUCTIONS (Quality Gate Failures):\n{additional_instructions}"
+            desc = f"{desc}\n\nREPAIR INSTRUCTIONS (Quality Gate Failures):\n{additional_instructions}"
 
         task_model = self.model
         task_client = self.client
