@@ -19,6 +19,7 @@ env/
 
 # DevSwarm runtime run data, worktrees, and logs
 .swarm/
+projects/
 logs/*.json
 logs/*.log
 *.log
