@@ -369,6 +369,24 @@ class DevOrchestrator:
             coding_roles = ["backend", "tester"]
         roles_summary = ", ".join(coding_roles)
 
+        contract_paths: list[str] = []
+        arch_json = self.run_dir / "artifacts" / "architecture.json"
+        if arch_json.exists():
+            try:
+                adata = json.loads(arch_json.read_text(encoding="utf-8"))
+                contract_paths = [c.get("path", "") for c in adata.get("contracts", []) if c.get("path")]
+            except Exception:
+                pass
+
+        qa_test_paths: list[str] = []
+        qa_json = self.run_dir / "artifacts" / "qa_suite.json"
+        if qa_json.exists():
+            try:
+                qdata = json.loads(qa_json.read_text(encoding="utf-8"))
+                qa_test_paths = [tf.get("path", "") for tf in qdata.get("test_files", []) if tf.get("path")]
+            except Exception:
+                pass
+
         system_prompt = (
             "You are the Chief Engineering Orchestrator. You break user goals into a small, "
             "acyclic task DAG for specialist engineers.\n"
@@ -376,17 +394,23 @@ class DevOrchestrator:
             f"1. Available roles: {roles_summary}.\n"
             f"2. Each task must modify at most {self.max_files_per_task} files (narrow write_scope).\n"
             "3. Acceptance criteria must be at most 5 lines per task.\n"
-            "4. Prefer many small tasks over few large ones (recommend 2 to 5 tasks total).\n"
+            "4. Prefer many small tasks over few large ones (recommend 2 to 6 tasks total).\n"
             "5. If two tasks write to the same file, the subsequent task MUST include the previous task in depends_on. Parallel tasks must have completely disjoint write scopes.\n"
             "6. You NEVER edit code directly.\n"
             "7. Output valid JSON matching the schema.\n"
-            "8. STDLIB ONLY: Use ONLY standard Python library (e.g. CLI, functions, math, argparse). NEVER plan for uninstalled external GUI or web frameworks (like Kivy, PyQt, Django, Flask) unless the user explicitly requested them.\n\n"
+            "8. STDLIB ONLY: Use ONLY standard Python library unless the user explicitly requested external frameworks.\n"
+            "9. CONTRACT COVERAGE: Every interface contract stub file listed below MUST be owned in write_scope by at least one implementation task so no NotImplementedError stubs remain.\n"
+            "10. TEST SCOPING: Populate `test_scope` on each task with ONLY the test files verifying that task's own modules (leaving full-suite checks to the final tester task).\n\n"
             f"{repo_map}\n"
         )
 
+        contract_block = f"Architect Contract Files (must all be implemented): {contract_paths}\n" if contract_paths else ""
+        qa_block = f"QA Test-First Files: {qa_test_paths}\n" if qa_test_paths else ""
         user_content = (
             f"Goal: {self.goal}\n"
-            f"Assumptions:\n" + "\n".join(f"- {a}" for a in assumptions) + "\n\n"
+            + contract_block
+            + qa_block
+            + f"Assumptions:\n" + "\n".join(f"- {a}" for a in assumptions) + "\n\n"
             "Generate the engineering plan JSON."
         )
 
@@ -756,6 +780,8 @@ class DevOrchestrator:
                 test_scope = current_task.test_scope or None
                 if test_scope is None and any(w.startswith("tests/") for w in current_task.write_scope):
                     test_scope = [w for w in current_task.write_scope if w.startswith("tests/")]
+                elif test_scope is None:
+                    test_scope = self._infer_task_test_scope(current_task, session.worktree_path)
 
                 gate_res = await self.gate_runner.run_suite(
                     worktree_dir=session.worktree_path,
@@ -1250,6 +1276,46 @@ class DevOrchestrator:
                 pass
 
         return res
+
+    def _infer_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
+        """Infer targeted test files for an intermediate task when other tasks are still pending."""
+        if task.role == "tester":
+            return None
+        all_tasks = self.task_queue.get_all_tasks()
+        other_unfinished = [
+            t for t in all_tasks
+            if t.id != task.id and t.state in (TaskState.PENDING, TaskState.READY, TaskState.RUNNING)
+        ]
+        if not other_unfinished:
+            return None
+
+        tests_dir = worktree_path / "tests"
+        if not tests_dir.is_dir():
+            return None
+
+        all_test_files = sorted(
+            str(p.relative_to(worktree_path))
+            for p in tests_dir.glob("test_*.py")
+        )
+        if not all_test_files:
+            return None
+
+        own_stems = {
+            Path(w).stem.lower()
+            for w in task.write_scope
+            if not w.startswith("tests/")
+        }
+        own_dirs = {
+            Path(w).parts[0].lower()
+            for w in task.write_scope
+            if len(Path(w).parts) > 1 and not w.startswith("tests/")
+        }
+        tokens = own_stems | own_dirs
+        matched = [
+            tf for tf in all_test_files
+            if any(tok and tok in Path(tf).stem.lower() for tok in tokens)
+        ]
+        return matched or None
 
     async def _try_auto_replan(self, failed_task: SwarmTask, failure_reason: str) -> bool:
         """Attempt once to dynamically split a failed task into two smaller subtasks."""

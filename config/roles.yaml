@@ -79,7 +79,7 @@ roles:
     enabled: true
     description: "Backend implementation, business logic, APIs, and data models against contract stubs."
     provider: "siliconflow"                          # Switched from ollama to siliconflow
-    model: "Qwen/Qwen3-Coder-30B-A3B-Instruct"       # Matches entry in config/providers.yaml
+    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"    # Matches entry in config/providers.yaml
     thinking: false
     max_tokens: 4096                                 # Can increase output window (up to 4096+)
     budget_usd: 1.00                                 # Allocate USD budget ($0.07 / $0.28 per 1M tokens)
