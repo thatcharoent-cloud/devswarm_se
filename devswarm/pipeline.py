@@ -21,6 +21,11 @@ from typing import Any
 
 from devswarm.agents.architect_schema import ArchitectureDesign, render_architecture_markdown
 from devswarm.agents.pm_schema import PMSpecification, render_spec_markdown
+from devswarm.agents.prompts import (
+    ARCHITECT_SYSTEM_PROMPT,
+    PM_SYSTEM_PROMPT,
+    QA_SYSTEM_PROMPT,
+)
 from devswarm.agents.qa_schema import (
     QATestSuite,
     RedCheckValidator,
@@ -109,15 +114,7 @@ class PipelineController:
             self.spec = PMSpecification.model_validate(data)
             return self.spec
 
-        system_prompt = (
-            "You are the Product Manager. Your mission is to convert a plain-English user goal "
-            "into a formal product specification with clear, numbered acceptance criteria (AC-1..n).\n"
-            "RULES:\n"
-            "1. Output MUST be valid JSON with keys: problem_statement, user_stories, acceptance_criteria, non_goals, assumptions, open_questions, milestones, risks.\n"
-            "2. Each acceptance criterion in 'acceptance_criteria' MUST be an object with: 'id' (e.g. AC-1, AC-2), 'description', 'verification_method', and 'observable_result'.\n"
-            "3. State explicit non-goals to prevent scope creep.\n"
-            "4. Keep user stories and acceptance criteria concise (aim for 5-8 ACs total) to avoid token truncation.\n"
-        )
+        system_prompt = PM_SYSTEM_PROMPT
 
         pm_research = await self._role_research("pm", goal, k=4)
         user_content = (
@@ -217,14 +214,7 @@ class PipelineController:
 
         spec_text = (self.artifacts_dir / "spec.md").read_text(encoding="utf-8") if (self.artifacts_dir / "spec.md").exists() else goal
 
-        system_prompt = (
-            "You are the Software Architect. Your mission is to design the system architecture, "
-            "select the stack with technical justification, write ADRs, and create interface CONTRACT STUBS.\n"
-            "RULES:\n"
-            "1. Output MUST be valid JSON with keys: stack_decision, stack_justification, sources_cited, folder_structure, data_models, components, contracts, adrs, security_considerations, implementer_constraints.\n"
-            "2. Each contract in 'contracts' must be an object with: 'path', 'content' (valid Python stub code with types and NotImplementedError), and 'description'.\n"
-            "3. Enforce small, modular files (<= 150 lines) and clear boundaries.\n"
-        )
+        system_prompt = ARCHITECT_SYSTEM_PROMPT
 
         research_context = await self._role_research("architect", goal, k=5)
 
@@ -339,29 +329,7 @@ class PipelineController:
         spec_text = spec_file.read_text(encoding="utf-8") if spec_file.exists() else ""
         arch_text = arch_file.read_text(encoding="utf-8") if arch_file.exists() else ""
 
-        system_prompt = (
-            "You are the QA Test Engineer. Your mission is to write an exhaustive, test-first "
-            "unit test suite covering all Acceptance Criteria (AC-1..n) and interface contract stubs.\n"
-            "RULES:\n"
-            "1. Output MUST be valid JSON matching this exact structure:\n"
-            "{\n"
-            '  "test_files": [\n'
-            '    {\n'
-            '      "path": "tests/test_calculator.py",\n'
-            '      "content": "import pytest\\nfrom calc import ...\\n\\ndef test_...():\\n    ..."\n'
-            '    }\n'
-            '  ],\n'
-            '  "ac_mapping": {\n'
-            '    "AC-1": ["test_func_1"],\n'
-            '    "AC-2": ["test_func_2"]\n'
-            '  }\n'
-            "}\n"
-            "2. Map each test function to its corresponding AC ID (e.g. AC-1).\n"
-            "3. Tests must be valid Python/pytest code.\n"
-            "4. Tests must assert expected behavior against the interface stubs.\n"
-            "5. Keep tests concise and modular (1-2 assertions per test) to prevent token truncation.\n"
-            "6. In the JSON 'content' string, properly escape newlines (\\n) and double quotes (\\\").\n"
-        )
+        system_prompt = QA_SYSTEM_PROMPT
 
         qa_research = await self._role_research("qa", f"{self.spec.problem_statement if self.spec else ''} {arch_text[:200]}", k=4)
         contract_files = [c.path for c in (self.design.contracts if self.design else [])]
@@ -590,9 +558,15 @@ class PipelineController:
             "## Interface Contracts & Signatures",
         ])
 
-        # Include contract stubs matching write scope
+        # Include contract stubs, API endpoints, and UI prototype blueprint
         contracts_included = 0
         if self.design:
+            if self.design.api_endpoints:
+                brief_lines.append("### Contracted API Endpoints")
+                for ep in self.design.api_endpoints:
+                    brief_lines.append(f"- `{ep}`")
+            if self.design.ui_prototype_spec.strip():
+                brief_lines.extend(["", "### UI / Prototype Blueprint", self.design.ui_prototype_spec.strip()[:900]])
             for c in self.design.contracts:
                 if any(w in c.path or c.path in w for w in write_scope) or contracts_included == 0:
                     brief_lines.extend([

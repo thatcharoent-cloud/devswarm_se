@@ -273,31 +273,65 @@ async def run_agent_loop(
 
     total_in = 0
     total_out = 0
+    consecutive_read_turns = 0
 
     # 3. Execution Turns Loop
     for turn in range(1, effective_max_turns + 1):
         # Check kill switch before every turn
         kill_switch.check()
 
-        # Turn budget reminders on final turns
+        # Turn budget and read-loop reminders
         if turn == effective_max_turns:
-            context.add_user(
-                "⚠️ FINAL TURN WARNING: This is your final turn. "
-                "If your changes are ready, you MUST call the `finish_task` tool now."
-            )
+            if not modified_files:
+                context.add_user(
+                    f"⚠️ FINAL TURN WARNING: This is your final turn and NO files have been edited yet. "
+                    f"Apply your changes to {write_scope} using `edit_file`/`write_file` NOW, or call `finish_task`."
+                )
+            else:
+                context.add_user(
+                    "⚠️ FINAL TURN WARNING: This is your final turn. "
+                    "If your changes are ready, you MUST call the `finish_task` tool now."
+                )
         elif turn == effective_max_turns - 2:
+            if not modified_files:
+                context.add_user(
+                    f"Turn budget reminder: 2 turns remaining and NO files have been modified yet! "
+                    f"Edit {write_scope} immediately, verify, and call `finish_task`."
+                )
+            else:
+                context.add_user(
+                    "Turn budget reminder: 2 turns remaining. Finalize your implementation and call `finish_task`."
+                )
+        elif not modified_files and consecutive_read_turns == 5:
+            remaining_turns = effective_max_turns - turn + 1
             context.add_user(
-                "Turn budget reminder: 2 turns remaining. Finalize your implementation and call `finish_task`."
+                f"⚠️ Stop exploring and start implementing: you spent {consecutive_read_turns} consecutive turns reading without modifying any file "
+                f"({remaining_turns} turns remaining). Edit {write_scope} now using `edit_file` or `write_file`."
+            )
+        elif not modified_files and consecutive_read_turns >= 7:
+            context.add_user(
+                f"⚠️ Read/search tools are paused because you spent {consecutive_read_turns} turns without editing any files. "
+                f"Apply your changes to {write_scope} now using `edit_file` or `write_file`, or call `finish_task`."
             )
 
         event_log.emit("agent_turn_start", task_id=task_id, role=role_spec.name, args={"turn": turn})
         logger.info("Task %s [%s] -> Turn %d/%d", task_id, role_spec.name, turn, effective_max_turns)
+
+        pause_read_tools = (
+            not modified_files
+            and (consecutive_read_turns >= 7 or turn >= effective_max_turns - 1)
+        )
+        _passive_tools = {"read_file", "list_dir", "search", "web_search", "fetch_page", "search_docs"}
 
         # Chat with LLM
         messages = context.get_messages()
         if isinstance(client, BaseProvider):
             chat_messages = [ChatMessage.from_dict(m) for m in messages]
             tool_defs = registry.get_tool_definitions_for_role() if "run_command" in role_spec.allowed_tools or role_spec.name in ("backend", "tester", "qa", "architect") else None
+            if tool_defs and pause_read_tools:
+                filtered = [td for td in tool_defs if getattr(td, "name", None) not in _passive_tools]
+                if filtered:
+                    tool_defs = filtered
             p_resp = await client.chat(
                 model=effective_model,
                 messages=chat_messages,
@@ -320,10 +354,15 @@ async def run_agent_loop(
                 load_duration_s=0.0,
             )
         else:
+            active_schema = tools_schema
+            if pause_read_tools:
+                filtered = [td for td in tools_schema if td.get("function", {}).get("name") not in _passive_tools]
+                if filtered:
+                    active_schema = filtered
             resp = await client.chat(
                 model=effective_model,
                 messages=messages,
-                tools=tools_schema,
+                tools=active_schema,
                 options={"num_ctx": num_ctx, "temperature": 0.2, "num_predict": num_predict},
                 keep_alive="-1",
             )
@@ -475,6 +514,11 @@ async def run_agent_loop(
                     total_input_tokens=total_in,
                     total_output_tokens=total_out,
                 )
+
+        if any(tc.name in ("write_file", "edit_file") for tc in tool_calls):
+            consecutive_read_turns = 0
+        else:
+            consecutive_read_turns += 1
 
     # Discover any modifications on disk via git status before final evaluation
     try:

@@ -278,3 +278,42 @@ async def test_orchestrator_gates_high_risk_routes_to_needs_human(tmp_path: Path
     task_info = status["tasks"][0]
     assert task_info["state"] == "needs_human"
     assert "auth_service.py" in task_info["result_summary"]
+
+
+@pytest.mark.asyncio
+async def test_gates_catch_broken_inline_html_script_syntax(tmp_path: Path) -> None:
+    """QualityGates compile stage catches truncated/broken JS inside modified HTML files."""
+    import shutil
+    from devswarm.gates import GateRunner
+
+    repo_dir = tmp_path / "repo"
+    (repo_dir / "static").mkdir(parents=True)
+    html_bad = repo_dir / "static" / "index.html"
+    html_bad.write_text(
+        '<!doctype html><html><body><script>\nshowError("oops"\n})();\n</script></body></html>',
+        encoding="utf-8",
+    )
+
+    runner = GateRunner(sandbox=MockSandbox())
+    res_bad = await runner.run_suite(worktree_dir=repo_dir, modified_files=["static/index.html"])
+    if shutil.which("node"):
+        assert res_bad.passed is False
+        assert "compile" in res_bad.results
+        assert res_bad.results["compile"].passed is False
+        assert "static/index.html" in (res_bad.results["compile"].stderr or "")
+
+    # Also test unclosed <script> tag directly without relying on node
+    html_unclosed = repo_dir / "static" / "broken.html"
+    html_unclosed.write_text("<html><body><script>var x = 1;</body></html>", encoding="utf-8")
+    res_unclosed = await runner.run_suite(worktree_dir=repo_dir, modified_files=["static/broken.html"])
+    assert res_unclosed.passed is False
+    assert "unclosed <script>" in (res_unclosed.results["compile"].stderr or "")
+
+    # Valid HTML passes cleanly
+    html_good = repo_dir / "static" / "good.html"
+    html_good.write_text(
+        "<!doctype html><html><body><script>function ok() { return 42; }</script></body></html>",
+        encoding="utf-8",
+    )
+    res_good = await runner.run_suite(worktree_dir=repo_dir, modified_files=["static/good.html"])
+    assert res_good.passed is True

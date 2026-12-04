@@ -257,18 +257,6 @@ class AnthropicAdapter(BaseProvider):
                         status_code=status,
                     )
 
-                except (httpx.ConnectError, httpx.NetworkError) as exc:
-                    last_exc = exc
-                    if attempt > self.max_retries:
-                        raise ProviderConnectionError(
-                            f"Connection error to Anthropic: {exc}",
-                            provider=self.name,
-                            model=model,
-                        ) from exc
-                    logger.warning("Connection failure to Anthropic. Retrying in %.2fs...", backoff)
-                    await asyncio.sleep(backoff)
-                    backoff *= 2.0
-
                 except httpx.TimeoutException as exc:
                     last_exc = exc
                     if attempt > self.max_retries:
@@ -278,6 +266,18 @@ class AnthropicAdapter(BaseProvider):
                             model=model,
                         ) from exc
                     logger.warning("Timeout from Anthropic. Retrying in %.2fs...", backoff)
+                    await asyncio.sleep(backoff)
+                    backoff *= 2.0
+
+                except (httpx.ConnectError, httpx.NetworkError, httpx.RemoteProtocolError, httpx.TransportError) as exc:
+                    last_exc = exc
+                    if attempt > self.max_retries:
+                        raise ProviderConnectionError(
+                            f"Connection error to Anthropic: {exc}",
+                            provider=self.name,
+                            model=model,
+                        ) from exc
+                    logger.warning("Connection/protocol failure to Anthropic (%s). Retrying in %.2fs...", exc, backoff)
                     await asyncio.sleep(backoff)
                     backoff *= 2.0
 

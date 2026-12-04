@@ -60,6 +60,8 @@ class ArchitectureDesign(BaseModel):
     folder_structure: list[str] = Field(description="Proposed directory layout")
     data_models: list[str] = Field(default_factory=list, description="Core data models, classes, and types")
     components: list[str] = Field(description="Modular system components")
+    api_endpoints: list[str] = Field(default_factory=list, description="Contracted HTTP endpoints and request/response JSON shapes")
+    ui_prototype_spec: str = Field(default="", description="Layout hierarchy, primary views, and required DOM/API bindings for UI projects")
     contracts: list[InterfaceContract] = Field(description="Interface contract stubs with types and signatures")
     adrs: list[ADRRecord] = Field(default_factory=list, description="Architectural Decision Records")
     security_considerations: list[str] = Field(default_factory=list, description="Security architecture notes")
@@ -122,6 +124,18 @@ def render_architecture_markdown(design: ArchitectureDesign, run_id: str = "") -
             lines.append(f"- {dm}")
     else:
         lines.append("- *(Standard scalar and collection types)*")
+
+    if design.api_endpoints:
+        lines.extend(["", "### API Endpoint Contracts"])
+        for ep in design.api_endpoints:
+            lines.append(f"- `{ep}`")
+
+    if design.ui_prototype_spec.strip():
+        lines.extend([
+            "",
+            "### UI / Prototype Blueprint",
+            design.ui_prototype_spec.strip(),
+        ])
 
     lines.extend([
         "",

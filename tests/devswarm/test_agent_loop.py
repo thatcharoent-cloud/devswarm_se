@@ -277,3 +277,60 @@ async def test_agent_loop_with_base_provider(test_env) -> None:
 
     assert res.success is True
     assert "complete via cloud provider" in res.summary
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_nudges_after_consecutive_read_turns(test_env) -> None:
+    """After 5 read-only turns the loop nudges, and after 7 it pauses passive read/search tools."""
+    from devswarm.providers.mock_provider import MockProvider
+    from devswarm.providers.base import ToolCall
+
+    provider = MockProvider(name="siliconflow")
+    seen_prompts: list[str] = []
+    seen_tool_names: list[list[str]] = []
+
+    orig_chat = provider.chat
+
+    async def recording_chat(model, messages, tools=None, temperature=0.2, max_tokens=2048):
+        seen_prompts.append("\n".join(m.content for m in messages if m.role == "user"))
+        seen_tool_names.append([getattr(t, "name", None) or t["function"]["name"] for t in (tools or [])])
+        return await orig_chat(model=model, messages=messages, tools=tools, temperature=temperature, max_tokens=max_tokens)
+
+    provider.chat = recording_chat  # type: ignore[method-assign]
+
+    for idx in range(7):
+        provider.add_response(
+            content="",
+            tool_calls=[ToolCall(id=f"r_{idx}", name="read_file", arguments={"path": "calc.py", "start_line": idx + 1, "end_line": idx + 2})],
+        )
+    provider.add_response(
+        content="",
+        tool_calls=[ToolCall(id="e_1", name="edit_file", arguments={"path": "calc.py", "old_str": "return a + b", "new_str": "return a + b  # ok"})],
+    )
+    provider.add_response(
+        content="",
+        tool_calls=[ToolCall(id="f_1", name="finish_task", arguments={"summary": "Done", "files_modified": ["calc.py"]})],
+    )
+
+    res = await run_agent_loop(
+        task_id="task-read-nudge",
+        task_title="Test read-loop nudge",
+        task_description="Edit calc.py",
+        role_spec=test_env["role_spec"],
+        write_scope=["calc.py"],
+        acceptance_criteria=["Updated calc.py"],
+        worktree_dir=test_env["worktree"],
+        client=provider,
+        sandbox=test_env["sandbox"],
+        budget=test_env["budget"],
+        kill_switch=test_env["kill_switch"],
+        event_log=test_env["event_log"],
+        max_turns=12,
+    )
+
+    assert res.success is True
+    assert len(seen_prompts) >= 8
+    assert "Stop exploring and start implementing" in seen_prompts[5]
+    assert "read_file" in seen_tool_names[5]
+    assert "read_file" not in seen_tool_names[7]
+    assert "edit_file" in seen_tool_names[7]

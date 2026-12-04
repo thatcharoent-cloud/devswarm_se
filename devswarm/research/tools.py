@@ -22,15 +22,15 @@ logger = logging.getLogger(__name__)
 
 
 ROLE_SEARCH_FOCUS: dict[str, str] = {
-    "pm": "product requirements, user workflows, acceptance criteria, and functional edge cases",
-    "architect": "software architecture, modular structure, interface contracts, and standard library/stack trade-offs",
-    "qa": "test-first TDD strategies, pytest boundary cases, failure modes, and assertion patterns",
-    "backend": "server-side Python/API implementation, data persistence, concurrency, and error handling",
-    "frontend": "accessible HTML/CSS/JS/React/TypeScript UI components, DOM APIs, and client state",
-    "tester": "unit/integration test patterns, pytest fixtures, mocking, and CLI/HTTP testing",
-    "security": "OWASP vulnerabilities, CWE patterns, input validation, and secret/injection defense",
-    "devops": "Dockerfiles, CI/CD pipelines, GitHub Actions, packaging, and build automation",
-    "reviewer": "code review bug patterns, security pitfalls, and backward-compatibility regressions",
+    "pm": "competitor product benchmarks, commercial UX workflows, user stories, acceptance criteria, and functional edge cases",
+    "architect": "software architecture, API and UI/DOM contract schemas, modular layout hierarchy, and stdlib/stack trade-offs",
+    "qa": "test-first TDD strategies, API and UI contract verification, pytest boundary cases, failure modes, and assertion patterns",
+    "backend": "server-side Python/API implementation, HTTP/JSON contract routes, data persistence, concurrency, and error handling",
+    "frontend": "modern commercial web UI components, layout systems, responsive CSS design patterns, accessible HTML/JS/React DOM state, and API error handling",
+    "tester": "deterministic unit and integration test patterns, pytest fixtures, API round-trip assertions, and zero-flakiness mocking",
+    "security": "OWASP Top 10 vulnerabilities, CWE patterns, input validation, auth isolation, and secret/injection defense",
+    "devops": "Dockerfiles, pinned build environments, CI/CD GitHub Actions pipelines, packaging, and reproducible builds",
+    "reviewer": "code review defect patterns, UI-to-API contract drift, security regressions, and backward-compatibility checks",
 }
 
 

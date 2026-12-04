@@ -309,3 +309,64 @@ async def test_anthropic_adapter_message_conversion_and_success(monkeypatch):
     assert resp.usage.output_tokens == 400
     assert resp.cost_usd == pytest.approx((1200/1e6)*3.0 + (400/1e6)*15.0)
 
+
+@pytest.mark.asyncio
+async def test_adapters_retry_on_remote_protocol_error(monkeypatch):
+    """Both OpenAI-compatible and Anthropic adapters retry transient server disconnects (RemoteProtocolError)."""
+    import asyncio as _asyncio
+
+    async def fast_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(_asyncio, "sleep", fast_sleep)
+
+    # 1. OpenAI-compatible adapter recovers on 2nd attempt
+    oa_calls = 0
+
+    async def fake_oa_post(self, url, **kwargs):
+        nonlocal oa_calls
+        oa_calls += 1
+        if oa_calls == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Recovered"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_oa_post)
+    oa = OpenAICompatibleAdapter(
+        name="siliconflow",
+        base_url="https://api.siliconflow.com/v1",
+        api_key="sk-test",
+        max_retries=2,
+    )
+    oa_resp = await oa.chat(model="deepseek-ai/DeepSeek-V4.1-Flash-1017", messages=[ChatMessage(role="user", content="Hi")])
+    assert oa_resp.content == "Recovered"
+    assert oa_calls == 2
+
+    # 2. Anthropic adapter recovers on 2nd attempt
+    ant_calls = 0
+
+    async def fake_ant_post(self, url, **kwargs):
+        nonlocal ant_calls
+        ant_calls += 1
+        if ant_calls == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(
+            200,
+            json={"content": [{"type": "text", "text": "Recovered Anthropic"}], "usage": {"input_tokens": 10, "output_tokens": 5}},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_ant_post)
+    ant = AnthropicAdapter(
+        base_url="https://api.anthropic.com/v1",
+        api_key="sk-ant-test",
+        max_retries=2,
+    )
+    ant_resp = await ant.chat(model="claude-3-7-sonnet", messages=[ChatMessage(role="user", content="Hi")])
+    assert ant_resp.content == "Recovered Anthropic"
+    assert ant_calls == 2
+

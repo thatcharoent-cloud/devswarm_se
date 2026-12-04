@@ -24,8 +24,11 @@ import ast
 import fnmatch
 import logging
 import os
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 import yaml
@@ -296,7 +299,17 @@ class GateRunner:
                         error_message=None,
                         required=gate.required,
                     )
+                    if gate_name == "compile":
+                        web_errs = self._check_web_syntax(worktree_path, files)
+                        if web_errs:
+                            res.passed = False
+                            res.exit_code = 1
+                            res.stderr = "\n".join(web_errs)
+                            res.error_message = f"Web syntax validation failed: {web_errs[0]}"
                     suite_results[gate_name] = res
+                    if gate.required and not res.passed:
+                        all_passed = False
+                        failing_gates.append(gate_name)
                     continue
 
                 res_cmd = self.sandbox.run_command(
@@ -315,15 +328,24 @@ class GateRunner:
                     if not test_files:
                         passed = True
 
+                stderr_text = redact_secrets(res_cmd.stderr)
                 error_msg = None if passed else f"Command '{cmd}' failed with exit code {res_cmd.exit_code}"
+
+                if gate_name == "compile":
+                    web_errs = self._check_web_syntax(worktree_path, files)
+                    if web_errs:
+                        passed = False
+                        joined = "\n".join(web_errs)
+                        stderr_text = f"{stderr_text}\n{joined}".strip() if stderr_text else joined
+                        error_msg = error_msg or f"Web syntax validation failed: {web_errs[0]}"
 
                 res = GateResult(
                     name=gate_name,
                     stage=gate_name,
                     passed=passed,
-                    exit_code=res_cmd.exit_code,
+                    exit_code=res_cmd.exit_code if passed or res_cmd.exit_code != 0 else 1,
                     stdout=redact_secrets(res_cmd.stdout),
-                    stderr=redact_secrets(res_cmd.stderr),
+                    stderr=stderr_text,
                     duration_s=gate_duration,
                     error_message=error_msg,
                     required=gate.required,
@@ -370,6 +392,91 @@ class GateRunner:
             has_high_risk_changes=has_high_risk,
             high_risk_files=high_risk_flagged,
         )
+
+    @staticmethod
+    def _check_web_syntax(worktree_path: Path, files: list[str]) -> list[str]:
+        """Validate inline <script> blocks in modified HTML files and standalone .js files."""
+        web_targets = [
+            f for f in files
+            if f.lower().endswith((".html", ".htm", ".js")) and (worktree_path / f).is_file()
+        ]
+        if not web_targets:
+            return []
+
+        class _ScriptExtractor(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.in_script = False
+                self.has_src = False
+                self.is_module = False
+                self.start_line = 1
+                self.blocks: list[tuple[int, bool, str]] = []
+                self.buf: list[str] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                if tag.lower() == "script":
+                    attr_dict = {k.lower(): (v or "") for k, v in attrs}
+                    script_type = attr_dict.get("type", "").strip().lower()
+                    # Skip non-JS data blocks such as application/json
+                    is_non_js = bool(script_type and script_type not in ("module", "text/javascript", "application/javascript"))
+                    self.in_script = True
+                    self.has_src = bool(attr_dict.get("src")) or is_non_js
+                    self.is_module = script_type == "module"
+                    self.start_line = self.getpos()[0]
+                    self.buf = []
+
+            def handle_data(self, data: str) -> None:
+                if self.in_script and not self.has_src:
+                    self.buf.append(data)
+
+            def handle_endtag(self, tag: str) -> None:
+                if tag.lower() == "script" and self.in_script:
+                    if not self.has_src:
+                        code = "".join(self.buf)
+                        if code.strip():
+                            self.blocks.append((self.start_line, self.is_module, code))
+                    self.in_script = False
+                    self.has_src = False
+                    self.is_module = False
+                    self.buf = []
+
+        errors: list[str] = []
+        node_bin = shutil.which("node")
+
+        for rel in web_targets:
+            path = worktree_path / rel
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if rel.lower().endswith(".js"):
+                scripts = [(1, False, text)]
+            else:
+                parser = _ScriptExtractor()
+                parser.feed(text)
+                parser.close()
+                if parser.in_script:
+                    errors.append(f"{rel}:{parser.start_line}: unclosed <script> tag")
+                    continue
+                scripts = parser.blocks
+
+            if not node_bin:
+                continue
+            for start_line, is_module, code in scripts:
+                try:
+                    cmd = [node_bin, "--check", "--input-type=module"] if is_module else [node_bin, "--check"]
+                    proc = subprocess.run(
+                        cmd,
+                        input=code,
+                        text=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
+                    if proc.returncode != 0:
+                        msg = (proc.stderr or proc.stdout).strip().splitlines()
+                        detail = "; ".join(msg[:4]) if msg else "JavaScript syntax error"
+                        errors.append(f"{rel} (script starting line {start_line}): {detail}")
+                except Exception as exc:
+                    logger.debug("node --check skipped for %s: %s", rel, exc)
+
+        return errors
 
     @staticmethod
     def _detect_project_stack(worktree_path: Path, files: list[str], py_files: list[str]) -> str:

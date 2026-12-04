@@ -7,7 +7,7 @@
 roles:
   pm:
     enabled: false                     # Activated in hybrid spec pipeline
-    description: "Product Manager: turns plain-English goal into spec.md with testable acceptance criteria (AC-1..n) and milestones."
+    description: "Product Manager: researches competitor UX benchmarks via Perplexity and converts goals into spec.md with testable ACs (AC-1..n) and open questions."
     provider: "siliconflow"              # Suggested: strongest cloud model or ollama
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. claude-3-7-sonnet or gpt-4o
     thinking: false
@@ -29,7 +29,7 @@ roles:
 
   architect:
     enabled: false                     # Activated in hybrid architecture pipeline
-    description: "Software Architect: designs stack, folder structure, interface contract stubs, ADRs, and technical risks."
+    description: "Software Architect: designs stack, API endpoints, UI prototype blueprint, folder structure, interface contract stubs, ADRs, and technical risks from spec + research."
     provider: "siliconflow"              # Suggested: strongest cloud model or ollama
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. claude-3-7-sonnet or gpt-4o
     thinking: false
@@ -77,7 +77,7 @@ roles:
 
   backend:
     enabled: true
-    description: "Backend implementation, business logic, APIs, and data models against contract stubs."
+    description: "Backend implementation, business logic, HTTP/JSON APIs, and persistence grounded strictly in contract stubs and repo modules."
     provider: "siliconflow"                          # Switched from ollama to siliconflow
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"    # Matches entry in config/providers.yaml
     thinking: false
@@ -89,32 +89,32 @@ roles:
     allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["src/**", "app/**", "lib/**", "*.py"]
     command_allowlist: ["python", "python3", "pytest", "ruff", "black", "mypy"]
-    max_turns: 16
-    max_tool_calls: 25
+    max_turns: 20
+    max_tool_calls: 35
     token_budget: 35000
     minutes_budget: 25.0
 
   frontend:
-    enabled: false
-    description: "Frontend UI components, styling, and client-side logic."
+    enabled: true
+    description: "Frontend UI layout, styling, accessible DOM components, and client state wired verbatim to backend API contracts and UX research."
     provider: "siliconflow"
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     thinking: false
     max_tokens: 4096
-    budget_usd: 0.00
+    budget_usd: 1.00
     search_enabled: true
     allowed_content_classes: ["*"]
     allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
-    default_write_scope: ["frontend/**", "ui/**", "src/**/*.tsx", "src/**/*.jsx", "src/**/*.css"]
-    command_allowlist: ["npm", "npx", "node", "yarn", "eslint"]
-    max_turns: 12
-    max_tool_calls: 20
+    default_write_scope: ["static/**", "frontend/**", "ui/**", "*.html", "*.css", "*.js", "src/**/*.tsx", "src/**/*.jsx", "src/**/*.css"]
+    command_allowlist: ["npm", "npx", "node", "yarn", "eslint", "pytest", "python", "python3"]
+    max_turns: 20
+    max_tool_calls: 35
     token_budget: 25000
     minutes_budget: 10.0
 
   tester:
     enabled: true
-    description: "Cloud test implementation and test runner."
+    description: "Adversarial QA/Test Engineer: writes deterministic pytest unit and integration tests derived from acceptance criteria and verified module contracts."
     provider: "siliconflow"
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     thinking: false
@@ -126,8 +126,8 @@ roles:
     allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["tests/**", "test_*.py", "*_test.py"]
     command_allowlist: ["pytest", "python", "python3"]
-    max_turns: 16
-    max_tool_calls: 25
+    max_turns: 20
+    max_tool_calls: 35
     token_budget: 35000
     minutes_budget: 10.0
 

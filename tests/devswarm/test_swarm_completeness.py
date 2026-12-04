@@ -548,3 +548,46 @@ async def test_auto_replan_drops_deferred_missing_test_scope(tmp_path: Path) -> 
     assert orch._resolve_task_test_scope(part1, repo) is None
     assert "tests/test_integration.py" in part2.write_scope
     assert "tests/test_integration.py" in part2.test_scope
+
+
+def test_all_nine_roles_have_grounding_prompts_and_prototype_brief_propagation(tmp_path: Path) -> None:
+    """Every position (all 9 roles) has explicit anti-hallucination rules and UI/API blueprint flows into task briefs."""
+    from devswarm.agents.architect_schema import ArchitectureDesign, InterfaceContract, render_architecture_markdown
+    from devswarm.platform.events import EventLog
+    from devswarm.pipeline import PipelineController
+
+    for role in ("pm", "architect", "qa", "reviewer"):
+        p = build_system_prompt(role, "t", "title", "desc", ["a.py"], ["ac"])
+        assert "ANTI-HALLUCINATION" in p
+
+    for role in ("backend", "frontend", "tester", "security", "devops"):
+        p = build_system_prompt(role, "t", "title", "desc", ["a.py"], ["ac"])
+        assert "ZERO GUESSING & KNOWLEDGE GROUNDING" in p
+        assert "PRIMARY SOURCES & VERIFICATION RULES" in p
+
+    design = ArchitectureDesign(
+        stack_decision="Python HTTP + static HTML",
+        stack_justification="Zero dependencies",
+        folder_structure=["api.py", "static/index.html"],
+        components=["API server", "Web UI"],
+        api_endpoints=["POST /todos {title|quick_add} -> 201", "GET /todos?q=&status= -> 200"],
+        ui_prototype_spec="Sidebar + single quick-add input + task list rows + modal export/import",
+        contracts=[InterfaceContract(path="api.py", content="def main():\n    raise NotImplementedError\n")],
+    )
+    md = render_architecture_markdown(design, run_id="run_test")
+    assert "### API Endpoint Contracts" in md
+    assert "### UI / Prototype Blueprint" in md
+
+    ctrl = PipelineController(
+        run_id="run_test",
+        repo_path=tmp_path,
+        artifacts_dir=tmp_path / "artifacts",
+        event_log=EventLog(tmp_path, "run_test"),
+        sandbox=MockSandbox(),
+    )
+    ctrl.design = design
+    brief = ctrl.generate_task_brief("task-ui", "Build UI", "Wire static/index.html", ["static/index.html"])
+    assert "Contracted API Endpoints" in brief
+    assert "POST /todos" in brief
+    assert "UI / Prototype Blueprint" in brief
+    assert "Sidebar + single quick-add input" in brief

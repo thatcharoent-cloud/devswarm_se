@@ -77,7 +77,8 @@ class ToolRegistry:
             name="web_search",
             description=(
                 f"{role_prefix}Search via Perplexity strictly for {role_focus}. "
-                f"Do not search outside your role domain or duplicate other roles' searches."
+                f"Use this before guessing unfamiliar APIs, UX patterns, or specifications; "
+                f"do not search outside your role domain or duplicate other roles' searches."
             ),
             parameters={
                 "type": "object",
@@ -103,7 +104,10 @@ class ToolRegistry:
         )
         self.register(
             name="search_docs",
-            description="Full-text search over previously retrieved web research and documentation cached offline.",
+            description=(
+                "Full-text search over cached Perplexity research and fetched documentation from earlier stages. "
+                "Check here first to ground decisions before calling web_search."
+            ),
             parameters={
                 "type": "object",
                 "properties": {

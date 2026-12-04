@@ -370,11 +370,15 @@ class DevOrchestrator:
         roles_summary = ", ".join(coding_roles)
 
         contract_paths: list[str] = []
+        arch_api_endpoints: list[str] = []
+        arch_ui_spec = ""
         arch_json = self.run_dir / "artifacts" / "architecture.json"
         if arch_json.exists():
             try:
                 adata = json.loads(arch_json.read_text(encoding="utf-8"))
                 contract_paths = [c.get("path", "") for c in adata.get("contracts", []) if c.get("path")]
+                arch_api_endpoints = [str(ep) for ep in adata.get("api_endpoints", []) if ep]
+                arch_ui_spec = str(adata.get("ui_prototype_spec", "") or "")
             except Exception:
                 pass
 
@@ -400,15 +404,23 @@ class DevOrchestrator:
             "7. Output valid JSON matching the schema.\n"
             "8. STDLIB ONLY: Use ONLY standard Python library unless the user explicitly requested external frameworks.\n"
             "9. CONTRACT COVERAGE: Every interface contract stub file listed below MUST be owned in write_scope by at least one implementation task so no NotImplementedError stubs remain.\n"
-            "10. TEST SCOPING: Populate `test_scope` on each task ONLY with test files that already exist in the repository OR are explicitly included in that task's (or an upstream dependency's) `write_scope` (leaving full-suite checks to the final tester task).\n\n"
+            "10. TEST SCOPING: Populate `test_scope` on each task ONLY with test files that already exist in the repository OR are explicitly included in that task's (or an upstream dependency's) `write_scope` (leaving full-suite checks to the final tester task).\n"
+            "11. UI/API CONTRACT ALIGNMENT: When both `backend` and `frontend` roles exist, ensure `backend` exposes/finalizes API endpoints BEFORE dependent `frontend` tasks wire UI calls, so frontend never guesses URLs or payload fields.\n\n"
             f"{repo_map}\n"
         )
 
         contract_block = f"Architect Contract Files (must all be implemented): {contract_paths}\n" if contract_paths else ""
+        endpoints_block = (
+            "Contracted API Endpoints:\n" + "\n".join(f"- {ep}" for ep in arch_api_endpoints[:20]) + "\n"
+            if arch_api_endpoints else ""
+        )
+        ui_block = f"UI / Prototype Blueprint:\n{arch_ui_spec[:1200]}\n\n" if arch_ui_spec.strip() else ""
         qa_block = f"QA Test-First Files: {qa_test_paths}\n" if qa_test_paths else ""
         user_content = (
             f"Goal: {self.goal}\n"
             + contract_block
+            + endpoints_block
+            + ui_block
             + qa_block
             + f"Assumptions:\n" + "\n".join(f"- {a}" for a in assumptions) + "\n\n"
             "Generate the engineering plan JSON."
@@ -1220,7 +1232,24 @@ class DevOrchestrator:
             logger.warning("Role '%s' not explicitly configured; using default RoleSpec", task.role)
             role_spec = RoleSpec(name=task.role, enabled=True)
 
+        is_mock = self.mock_mode or (hasattr(self.client, "__class__") and self.client.__class__.__name__ == "MockLLM")
+
         desc = task.description
+        if (
+            not is_mock
+            and not additional_instructions
+            and getattr(self, "research_manager", None) is not None
+            and role_spec.search_enabled
+            and task.role in ("frontend", "backend", "security", "devops")
+        ):
+            try:
+                topic = f"{task.title} {self.goal[:90]}".strip()
+                role_research = await self.research_manager.search_for_role(task.role, topic, k=3)
+                if role_research:
+                    desc = f"{desc}\n\nRole Research Findings (Perplexity - {task.role}):\n{role_research[:1200]}"
+            except Exception as exc:
+                logger.debug("Automatic role research skipped for %s (%s): %s", task.id, task.role, exc)
+
         mem_summary = self.memory.get_summary(max_chars=1200) if hasattr(self, "memory") and self.memory else ""
         if mem_summary:
             desc = f"{desc}\n\n{mem_summary}"
@@ -1229,7 +1258,6 @@ class DevOrchestrator:
 
         task_model = self.model
         task_client = self.client
-        is_mock = self.mock_mode or (hasattr(self.client, "__class__") and self.client.__class__.__name__ == "MockLLM")
         if not is_mock:
             try:
                 prov, role_model, _, _, _ = self.provider_registry.get_role_binding(task.role)

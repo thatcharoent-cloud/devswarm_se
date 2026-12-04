@@ -284,18 +284,6 @@ class OpenAICompatibleAdapter(BaseProvider):
                         status_code=status,
                     )
 
-                except (httpx.ConnectError, httpx.NetworkError) as exc:
-                    last_exc = exc
-                    if attempt > self.max_retries:
-                        raise ProviderConnectionError(
-                            f"Connection error to {self.base_url}: {exc}",
-                            provider=self.name,
-                            model=model,
-                        ) from exc
-                    logger.warning("Connection failure to %s. Retrying in %.2fs...", self.name, backoff)
-                    await asyncio.sleep(backoff)
-                    backoff *= 2.0
-
                 except httpx.TimeoutException as exc:
                     last_exc = exc
                     if attempt > self.max_retries:
@@ -305,6 +293,18 @@ class OpenAICompatibleAdapter(BaseProvider):
                             model=model,
                         ) from exc
                     logger.warning("Timeout from %s. Retrying in %.2fs...", self.name, backoff)
+                    await asyncio.sleep(backoff)
+                    backoff *= 2.0
+
+                except (httpx.ConnectError, httpx.NetworkError, httpx.RemoteProtocolError, httpx.TransportError) as exc:
+                    last_exc = exc
+                    if attempt > self.max_retries:
+                        raise ProviderConnectionError(
+                            f"Connection error to {self.base_url}: {exc}",
+                            provider=self.name,
+                            model=model,
+                        ) from exc
+                    logger.warning("Connection/protocol failure to %s (%s). Retrying in %.2fs...", self.name, exc, backoff)
                     await asyncio.sleep(backoff)
                     backoff *= 2.0
 

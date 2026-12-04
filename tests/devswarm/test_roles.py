@@ -21,14 +21,15 @@ def test_role_registry_loading() -> None:
     registry = RoleRegistry("config/roles.yaml")
     enabled = registry.get_enabled_roles()
 
-    # Backend and tester must be enabled by default
+    # Backend, frontend, and tester must be enabled by default
     assert "backend" in enabled
+    assert "frontend" in enabled
     assert "tester" in enabled
 
     # Others disabled by default
     assert "architect" not in enabled
-    assert "frontend" not in enabled
     assert "security" not in enabled
+    assert "devops" not in enabled
 
     backend_role = registry.get_role("backend")
     assert backend_role.enabled is True
@@ -123,8 +124,8 @@ def test_orchestrator_roles_cli_override(tmp_path) -> None:
         sandbox=MockSandbox(),
         swarm_dir=tmp_path / "swarm1",
     )
-    # Default without --roles: only local coders enabled
-    assert orch_default.enabled_roles == {"backend", "tester"}
+    # Default without --roles: enabled coders from config/roles.yaml
+    assert orch_default.enabled_roles == {"backend", "frontend", "tester"}
 
     orch_custom = DevOrchestrator(
         repo_path=tmp_path,
@@ -134,6 +135,6 @@ def test_orchestrator_roles_cli_override(tmp_path) -> None:
         swarm_dir=tmp_path / "swarm2",
         roles="pm,architect,qa,reviewer,backend,tester",
     )
-    assert orch_custom.enabled_roles == {"pm", "architect", "qa", "reviewer", "backend", "tester"}
+    assert orch_custom.enabled_roles == {"pm", "architect", "qa", "reviewer", "backend", "frontend", "tester"}
 
 

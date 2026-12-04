@@ -104,18 +104,18 @@ async def test_orchestrator_repair_retry_on_invalid_plan(tmp_path):
 
     mock_llm = MockLLM()
 
-    # Attempt 1: Plan with disabled role 'frontend'
+    # Attempt 1: Plan with disabled role 'devops'
     bad_plan = {
         "goal": "Add feature",
         "assumptions": [],
         "tasks": [
             {
                 "id": "task-1",
-                "title": "Build UI button",
-                "role": "frontend",  # Disabled role
+                "title": "Build CI pipeline",
+                "role": "devops",  # Disabled role
                 "description": "bad role",
                 "acceptance_criteria": ["ok"],
-                "write_scope": ["button.tsx"],
+                "write_scope": [".github/workflows/ci.yml"],
             }
         ],
     }
