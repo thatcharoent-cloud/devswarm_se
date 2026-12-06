@@ -1,214 +1,83 @@
 # DevSwarm
 
-DevSwarm is the software engineering swarm in `agent-swarm-se`. Its goal is to turn a product brief or feature request into working, high-quality software. For a full-stack request, that means delivering the requested feature, a usable and accessible interface, correct backend behavior, and a working flow from the browser through the API and data storage where applicable.
+DevSwarm helps turn a product brief into working software. Give it a Git repository and a feature request, and it coordinates agents to write a spec, design the change, build it, and check the result. For a web feature, the goal is a usable interface backed by real application logic and data. A person reviews the candidate before merging it.
 
-DevSwarm coordinates specialized agents through the software development lifecycle.
+## What a finished feature looks like
 
-1. **Product Manager**: Clarifies the goal and writes a spec with numbered acceptance criteria (`AC-1..n`).
-2. **Architect**: Researches technical approaches via Perplexity Search (`SEARCH_BACKEND=perplexity`), designs the system, and writes interface contract stubs.
-3. **QA Engineer**: Writes failing tests *first* (RED-check TDD) before implementation starts.
-4. **Parallel Coders (`backend` / `frontend` / `tester`)**: Execute independent tasks concurrently inside isolated Git worktrees, sharing conventions via `.swarm/memory.jsonl`.
-5. **Quality Gates**: Runs deterministic checks (`python`, `node`, `go`, `rust`, optional `e2e`), AST security scans, and secret detection.
-6. **Multi-Agent Peer Review**: Runs parallel bug finders + an independent skeptic verifier (filtering noise via `REVIEW.md`), executes a bounded remediation loop on `REQUEST_CHANGES`, and generates `PR.md` with full AC traceability.
+- **The feature works.** The agreed behavior is available through the product's normal interface. Tests cover the main flow, important edge cases, and regressions.
+- **The interface is usable.** Try the feature in a browser at relevant screen sizes. Check that users can complete the task by keyboard and understand loading, empty, and error states where those states apply.
+- **The backend behaves correctly.** Verify business rules, input validation, API responses, and persistence where the feature uses storage.
+- **The pieces work together.** For a full-stack feature, run the user flow from the browser through the API and data store. Check what the user sees, what the app saves, and how it handles a failure.
 
-The project works with both **Cloud LLMs** (SiliconFlow, DeepSeek, OpenAI, Anthropic) and **Local LLMs** (Ollama on macOS, Linux, or Windows WSL2).
+Agree on these checks before implementation. Run them against the exact revision under review, and review the source for maintainability and any feature-specific security, reliability, or performance requirements.
 
-## What counts as a quality result
+The full-stack pilot is still in progress. The sample app has passed tests for its HTTP API and storage. Its browser behavior and visual design still need review. DevSwarm's own tests cover the tool itself.
 
-Define observable acceptance criteria before implementation. Verify each required criterion against the exact generated revision using independent tests or documented review. Apply the checks that fit the requested feature.
+## How a run works
 
-| Area | Evidence required |
-| --- | --- |
-| Features and functionality | The requested behavior works through the product's normal entry points. Tests cover the main flow, important edge cases, and regressions. |
-| UX and UI | A browser check and visual review confirm that users can complete the task. Check layout, responsive behavior, keyboard navigation, and applicable loading, empty, success, and error states. |
-| Backend | API and integration tests verify contracts, business rules, validation, error handling, and persistence where applicable. |
-| Full-stack integration | End-to-end tests exercise the real user flow across the UI, API, and data store where applicable, including a failure and recovery path. |
+With the planning and QA roles enabled, DevSwarm writes a spec and design for you to review. QA adds tests before implementation and checks that they fail for the expected reason. The implementation agents work on separate Git worktrees, and independent tasks can run in parallel.
 
-The implementation and source review also cover maintainability and any reliability, security, compatibility, or performance requirements defined for the feature. The quality milestone is measured on software DevSwarm generates for representative tasks. Release and operations are outside that milestone.
+DevSwarm tests each task and checks the combined changes before review. When a check fails or the reviewer finds a defect, it can try a bounded repair and run the checks again. It records the results, review findings, and acceptance evidence in `PR.md` under the run directory. You can inspect the candidate branch in Git or use the local dashboard to follow the run.
 
----
+Python is the best starting point. The default sandbox image contains Python test tools. For other stacks or browser tests, use an image that includes the runtimes, dependencies, and test tools your project needs. Configure a separate end-to-end command to run browser checks as part of a DevSwarm run.
 
-## How It Works
+## Getting started
 
-```
-                        You (Goal Prompt)
-                               │
-                               ▼
-                        [Product Manager]
-                               │  spec.md with Acceptance Criteria
-                               ▼
-                       [Software Architect]
-                               │  Perplexity web research + contracts
-                               ▼
-                          [QA Engineer]
-                               │  Failing test suite (RED-check verified)
-                               ▼
-                   [Parallel Coding Specialists]
-                               │  Disjoint write scopes in Git worktrees
-                               ▼
-                   [Deterministic Quality Gates]
-                   compile ➔ lint ➔ test ➔ AST security (➔ e2e)
-                               │
-                ┌──────────────┴──────────────┐
-                ▼                             ▼
-          Passed Gates                   Gates Failed
-                │                             │
-                ▼                             ▼
-        Git Merge Commit         Self-Healing / Auto-Replan
-                │
-                ▼
-       [Multi-Agent Peer Review]
-       Parallel Finders ➔ Skeptic Verifier ➔ Remediation Loop
-                │
-                ▼
-         Final Pull Request (PR.md)
-                │
-                ▼
-          Approved & Merged (CLI or Web UI)
-```
-
----
-
-## Why DevSwarm?
-
-- **Multi-Agent Peer Review & Convergence**: Parallel bug finders + an independent skeptic verifier filter out false positives and style nits (respecting repo `REVIEW.md`), and run bounded fix rounds until tests and review pass.
-- **Real Quality Gates, Not Hallucinations**: An agent isn't done just because it outputs text. Tasks must compile, pass lint/security checks, and pass actual test runs across Python, Node/TS, Go, or Rust.
-- **Isolated Git Worktrees & Parallelism**: Independent tasks with non-overlapping `write_scope` execute concurrently in isolated checkouts (`.swarm/worktrees/<task>`), so broken code never pollutes `main`.
-- **Self-Healing & Auto-Replanning**: Gate failures feed deterministic diagnostics back into repair turns; exhausted tasks can automatically split into smaller sequential subtasks.
-- **Perplexity Web Research**: Architect and search-enabled roles ground decisions using Perplexity Search (`PERPLEXITY_API_KEY`) with citation verification (`SourceVerifier`).
-- **Zero-Trust Security**: Secret redaction, hard deny lists, outbound class policy, and SSRF protection guard every cloud and web call.
-
----
-
-## Quick Start
-
-### 1. Prerequisites
-- Python 3.11+
-- Git
-- An API key for your chosen provider (e.g. SiliconFlow, DeepSeek, OpenAI, Anthropic) or local Ollama.
-
-### 2. Installation
+You'll need Git and Python 3.11 or newer. The example below also uses Docker for command isolation and a running Ollama instance with a local model installed. Run these commands from the DevSwarm checkout.
 
 ```bash
-git clone https://github.com/<your-username>/devswarm_se.git
-cd devswarm_se
-
-# Set up virtual environment
 python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies (or editable package for the `devswarm` CLI command)
-pip install -e .
-
-# Configure your environment
-cp .env.example .env
+source .venv/bin/activate
+python -m pip install -e .
+devswarm config validate
+devswarm prepare-image
 ```
 
-Open `.env` and configure your LLM API key (e.g. `SILICONFLOW_API_KEY=...`, `OPENAI_API_KEY=...`) and `PERPLEXITY_API_KEY=...` for live technical research (`SEARCH_BACKEND=perplexity`).
+If you don't have a `.env` file yet, copy `.env.example`. For a local run, set `ORCHESTRATOR_PROVIDER=ollama` and set `ORCHESTRATOR_MODEL` and `DEFAULT_LOCAL_MODEL` to a model tag you have installed in Ollama. You can also configure cloud providers in `config/roles.yaml` and `config/providers.yaml`.
 
-### 3. Step-by-Step Usage Workflow
+### Start a run
 
-#### Step 1: Start a Run on Your Target Repo
-Point DevSwarm at any Git repository (clean `main` branch) and give it a goal. You can store target repositories anywhere—or keep them inside `projects/<app_name>` (gitignored by DevSwarm so each project keeps its own separate Git repo):
+Use a clean target repository. Choose a small feature with observable behavior so you can check the result yourself.
 
 ```bash
-python main.py \
-  --repo projects/my_app \
-  --goal "Add priority filtering and unit tests" \
-  --roles pm,architect,qa,reviewer,backend,frontend,tester \
-  --auto-approve-design \
-  --cloud-sees-code \
-  --unsafe-local-exec
+devswarm --offline \
+  --repo /path/to/your/project \
+  --goal "Add a priority filter that preserves the current search and shows an empty state when nothing matches" \
+  --roles pm,architect,qa,backend,frontend,tester,reviewer
 ```
 
-Useful flags:
-- `--interactive`: Lets the PM ask you clarifying questions before generating the spec.
-- `--roles ...`: Pick which specialists run (`pm,architect,qa,reviewer,backend,frontend,tester,security,devops`).
-- `--auto-approve-design`: Auto-approves Gate 2 (Architecture Design) for low-risk runs.
-- `--cloud-sees-code`: Allows cloud reviewers/coders to inspect diffs and source files.
-- `--unsafe-local-exec`: Runs quality gates directly on your host shell instead of Docker.
+Use `--goal-file` if you already have a brief on disk. For cloud runs, configure the provider and its credentials, then use `devswarm confirm-cloud --provider PROVIDER_NAME` before starting. Use `--cloud-sees-code` only for projects whose code you can share with that provider. Perplexity research is optional and uses `SEARCH_BACKEND=perplexity` and `PERPLEXITY_API_KEY`.
 
-*(Optional)* Add a `REVIEW.md` file in your target repo to give the peer-reviewers repository-specific rules and suppress style nits.
+### Review and resume
 
-#### Step 2: Approve Gate 1 (Specification) & Resume
-When `pm` is enabled, the run pauses after generating `.swarm/runs/<run_id>/artifacts/spec.md`:
+The example pauses for review twice. Read `spec.md`, approve it, and resume. When the run pauses again, read `architecture.md` and approve the design. Replace `RUN_ID` with the ID printed by DevSwarm, and keep the same execution options when you resume.
 
 ```bash
-# Review the generated spec
-cat .swarm/runs/<run_id>/artifacts/spec.md
+cat .swarm/runs/RUN_ID/artifacts/spec.md
+devswarm approve-spec RUN_ID
+devswarm --resume RUN_ID --offline
 
-# Approve Gate 1 and resume execution
-python main.py approve-spec <run_id>
-python main.py --resume <run_id> \
-  --roles pm,architect,qa,reviewer,backend,frontend,tester \
-  --auto-approve-design --cloud-sees-code --unsafe-local-exec
+cat .swarm/runs/RUN_ID/artifacts/architecture.md
+devswarm approve-design RUN_ID
+devswarm --resume RUN_ID --offline
 ```
 
-*(If you did not pass `--auto-approve-design`, it also pauses at Gate 2 so you can inspect `architecture.md` and run `python main.py approve-design <run_id>` before resuming.)*
-
-#### Step 3: Monitor & Review the Generated PR
-Once the Architect (with Perplexity research), QA RED-check, parallel coding tasks, and multi-agent Peer Review finish, DevSwarm creates `.swarm/runs/<run_id>/PR.md` on branch `swarm/<run_id>`.
+### Inspect the candidate
 
 ```bash
-# Option A: Open the Web UI dashboard (http://127.0.0.1:8787) to inspect specs, tasks, and PRs
-python main.py ui
-
-# Option B: Review in terminal
-python main.py status
-cat .swarm/runs/<run_id>/PR.md
-git -C /path/to/your/project diff main..swarm/<run_id>
+devswarm status RUN_ID
+cat .swarm/runs/RUN_ID/PR.md
+git -C /path/to/your/project diff main...swarm/RUN_ID
 ```
 
-#### Step 4: Approve & Merge (or Reject)
-```bash
-# Merge the verified integration branch into main
-python main.py approve --run-id <run_id>
+You can also open the dashboard with `devswarm ui` at `http://127.0.0.1:8787`. Check the diff and acceptance evidence before merging. If the run is ready and you accept the change, use `devswarm approve RUN_ID`. To send it back, use `devswarm reject RUN_ID --reason "Describe what needs to change"`. Use `devswarm stop` to request a stop.
 
-# Or reject with recorded feedback
-python main.py reject --run-id <run_id> --reason "Add more edge case tests"
-
-# Emergency kill switch (halts running agents cleanly)
-python main.py stop
-```
-
----
-
-## Project Structure
-
-```text
-├── config/
-│   ├── gates.yaml          # Quality gate commands (compileall, ruff, pytest)
-│   ├── models.yaml         # Model capabilities, context limits, and token pricing
-│   ├── policy.yaml         # Security rules and redaction filters
-│   ├── providers.yaml      # Cloud & local LLM endpoint configurations
-│   └── roles.yaml          # Agent role definitions, budgets, and tool access
-├── devswarm/
-│   ├── agents/             # Specialist prompts, context compaction, and loop logic
-│   ├── dashboard.py        # Zero-dependency Web UI dashboard (`main.py ui`)
-│   ├── dev_orchestrator.py # Parallel DAG runner, convergence loop, and auto-replanner
-│   ├── gates.py            # Multi-stack quality gates & AST/secret security scanner
-│   ├── platform/           # Worktree isolation, budgets, memory, guards, and sandboxing
-│   ├── providers/          # OpenAI, Anthropic, SiliconFlow, and Ollama adapters
-│   ├── research/           # Perplexity / SearXNG / Brave backends, SSRF fetcher, verifier
-│   └── reviewer.py         # Parallel finders + skeptic verifier peer-review pipeline
-├── main.py                 # CLI entry point (`devswarm`)
-├── projects/               # Optional gitignored folder for separate target repos
-├── pyproject.toml          # Package configuration
-└── tests/                  # Automated test suite (177 tests)
-```
-
----
-
-## Running Tests
-
-DevSwarm comes with a comprehensive test suite (177 unit & integration tests) covering adapters, multi-agent peer review, Perplexity research, budget reservation, worktrees, and quality gates:
+## Working on DevSwarm
 
 ```bash
-pytest
+python -m pytest -q
 ```
 
----
+The test suite is in `tests/`. Start with `main.py` for the CLI, `devswarm/dev_orchestrator.py` and `devswarm/pipeline.py` for the run workflow, and `config/` for roles, providers, and quality checks. Packaging and release procedures for DevSwarm are documented in the [operations runbook](docs/OPERATIONS_RUNBOOK.md).
 
-## License
-
-MIT License. See [LICENSE](LICENSE) for details.
+DevSwarm is licensed under the [MIT License](LICENSE).
