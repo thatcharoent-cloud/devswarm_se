@@ -9,6 +9,9 @@ description = "Autonomous multi-agent software engineering swarm with isolated G
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
+authors = [
+    {name = "thatcharoent-cloud"}
+]
 dependencies = [
     "python-dotenv>=1.0.0",
     "httpx>=0.27.0",
@@ -21,6 +24,9 @@ dependencies = [
 
 [project.scripts]
 devswarm = "main:main"
+
+[project.urls]
+Repository = "https://github.com/thatcharoent-cloud/devswarm_se"
 
 [tool.setuptools]
 py-modules = ["main"]
