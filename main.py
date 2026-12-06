@@ -96,18 +96,62 @@ def build_parser() -> argparse.ArgumentParser:
     sub_app.add_argument("--run-id", dest="run_id", default=None, help="Alternative flag for run ID.")
     sub_app.add_argument("--repo", default=None, help="Path to repository (default: auto-detected from run manifest).")
     sub_app.add_argument("--force", "-f", action="store_true", default=False, help="Force merge by auto-stashing uncommitted repository changes.")
+    sub_app.add_argument("--actor", default="", help="Approving operator identity (recorded in audit log and APPROVED record).")
+    sub_app.add_argument("--accept-risk", action="store_true", default=False, help="Explicitly record human risk acceptance for verified NEEDS_HUMAN or high-risk changes.")
 
     # Subcommand: approve-spec (GATE 1)
     sub_app_spec = subparsers.add_parser("approve-spec", help="Approve PM feature specification (Human Gate 1).")
     sub_app_spec.add_argument("run_id_arg", nargs="?", default=None, help="Target run ID to approve spec for.")
     sub_app_spec.add_argument("--run-id", dest="run_id", default=None, help="Alternative flag for run ID.")
     sub_app_spec.add_argument("--notes", default="Human approved specification", help="Approval notes or feedback.")
+    sub_app_spec.add_argument("--actor", default="", help="Approving operator identity.")
 
     # Subcommand: approve-design (GATE 2)
     sub_app_des = subparsers.add_parser("approve-design", help="Approve Software Architecture design and contract stubs (Human Gate 2).")
     sub_app_des.add_argument("run_id_arg", nargs="?", default=None, help="Target run ID to approve design for.")
     sub_app_des.add_argument("--run-id", dest="run_id", default=None, help="Alternative flag for run ID.")
     sub_app_des.add_argument("--notes", default="Human approved architecture design", help="Approval notes or feedback.")
+    sub_app_des.add_argument("--actor", default="", help="Approving operator identity.")
+
+    # Subcommand: approve-task (NEEDS_HUMAN task approval & unblocking)
+    sub_app_task = subparsers.add_parser("approve-task", help="Approve a paused NEEDS_HUMAN task and merge its verified branch.")
+    sub_app_task.add_argument("task_id_arg", nargs="?", default=None, help="Target task ID to approve.")
+    sub_app_task.add_argument("--run-id", dest="run_id", default=None, help="Target run ID (defaults to latest).")
+    sub_app_task.add_argument("--task-id", dest="task_id", default=None, help="Target task ID.")
+    sub_app_task.add_argument("--repo", default=None, help="Repository path override.")
+    sub_app_task.add_argument("--notes", default="Approved high-risk task", help="Approval notes.")
+    sub_app_task.add_argument("--actor", default="", help="Approving operator identity.")
+
+    # Subcommand: retry-task (reset failed task + blocked downstream dependents for --resume)
+    sub_retry = subparsers.add_parser("retry-task", help="Reset a failed/blocked task to READY and re-enable blocked dependents.")
+    sub_retry.add_argument("task_id_arg", nargs="?", default=None, help="Target task ID to retry.")
+    sub_retry.add_argument("--run-id", dest="run_id", default=None, help="Target run ID (defaults to latest).")
+    sub_retry.add_argument("--task-id", dest="task_id", default=None, help="Target task ID.")
+
+    # Subcommand: config (config validate)
+    sub_cfg = subparsers.add_parser("config", help="Inspect and validate DevSwarm YAML configurations.")
+    sub_cfg.add_argument("action", nargs="?", default="validate", choices=["validate"], help="Config action (default: validate).")
+    sub_cfg.add_argument("--repo", default=".", help="Optional repository path containing overrides.")
+
+    # Subcommand: confirm-cloud (sanctioned explicit acknowledgment)
+    sub_ack = subparsers.add_parser("confirm-cloud", help="Explicitly confirm outbound cloud provider usage for this repository.")
+    sub_ack.add_argument("--provider", default=os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow"), help="Provider name.")
+    sub_ack.add_argument("--model", default=os.getenv("ORCHESTRATOR_MODEL", ""), help="Model identifier.")
+    sub_ack.add_argument("--swarm-dir", default=".swarm", help="Swarm state directory.")
+
+    # Subcommand: release (provenance, stage-and-rollback, promote)
+    sub_rel = subparsers.add_parser("release", help="Generate SBOM/provenance, exercise staging rollback drills, and gate promotion.")
+    sub_rel.add_argument("action", choices=["provenance", "stage-and-rollback", "promote"], help="Release pipeline step.")
+    sub_rel.add_argument("--artifact", default="", help="Path to built release artifact (.whl).")
+    sub_rel.add_argument("--repo", default=".", help="Repository path for provenance binding.")
+    sub_rel.add_argument("--provenance", default=".swarm/release/provenance.json", help="Path to provenance.json.")
+    sub_rel.add_argument("--staging", default=".swarm/release/staging_record.json", help="Path to staging_record.json.")
+    sub_rel.add_argument("--rollback", default=".swarm/release/rollback_drill.json", help="Path to rollback_drill.json.")
+    sub_rel.add_argument("--output-dir", default=".swarm/release", help="Directory to write release evidence files.")
+    sub_rel.add_argument("--rto-seconds", type=float, default=10.0, help="Rollback recovery time objective in seconds.")
+    sub_rel.add_argument("--owner", default="", help="Responsible on-call / release owner for promotion.")
+    sub_rel.add_argument("--incident-ref", default="docs/OPERATIONS_RUNBOOK.md#incident-to-backlog-workflow", help="Incident workflow link.")
+    sub_rel.add_argument("--live-prod-authorized", action="store_true", default=False, help="Mark explicit production authorization after manual verification.")
 
     # Subcommand: reject
     sub_rej = subparsers.add_parser("reject", help="Reject pull request and record reason.")
@@ -115,6 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub_rej.add_argument("--run-id", dest="run_id", default=None, help="Alternative flag for run ID.")
     sub_rej.add_argument("--reason", default="Operator rejected pull request", help="Reason for rejection.")
     sub_rej.add_argument("--repo", default=None, help="Path to repository (default: auto-detected from run manifest).")
+    sub_rej.add_argument("--actor", default="", help="Rejecting operator identity.")
 
     # Subcommand: providers (supports "providers doctor")
     sub_prov = subparsers.add_parser("providers", help="Diagnose and check configured LLM providers.")
@@ -248,9 +293,11 @@ async def async_main(args: argparse.Namespace) -> int:
         target_id = args.run_id or args.run_id_arg
         repo_dir = getattr(args, "repo", None)
         force = getattr(args, "force", False)
+        actor = getattr(args, "actor", "")
+        risk_decision = "accepted" if getattr(args, "accept_risk", False) else ""
         mgr = ApprovalManager(repo_path=repo_dir)
         try:
-            mgr.approve_run(run_id=target_id, force=force)
+            mgr.approve_run(run_id=target_id, force=force, actor=actor, risk_decision=risk_decision, source="cli")
             return 0
         except Exception as exc:
             print(f"❌ Approval failed: {exc}", file=sys.stderr)
@@ -260,9 +307,10 @@ async def async_main(args: argparse.Namespace) -> int:
         target_id = args.run_id or args.run_id_arg
         repo_dir = getattr(args, "repo", None)
         reason = getattr(args, "reason", "Operator rejected pull request")
+        actor = getattr(args, "actor", "")
         mgr = ApprovalManager(repo_path=repo_dir)
         try:
-            mgr.reject_run(run_id=target_id, reason=reason)
+            mgr.reject_run(run_id=target_id, reason=reason, actor=actor)
             return 0
         except Exception as exc:
             print(f"❌ Rejection failed: {exc}", file=sys.stderr)
@@ -286,9 +334,126 @@ async def async_main(args: argparse.Namespace) -> int:
         print(estimator.format_markdown(goal_text, estimates))
         return 0
 
+    if args.subcommand == "config":
+        from devswarm.platform.config_loader import validate_all_configs
+
+        ok, errs, resolved = validate_all_configs(base_dir=getattr(args, "repo", "."))
+        if ok:
+            print("✅ All DevSwarm YAML configurations validated successfully:")
+            for fname, path_str in resolved.items():
+                print(f"   - {fname}: {path_str}")
+            return 0
+        print("❌ Configuration validation failed:", file=sys.stderr)
+        for err in errs:
+            print(f"   - {err}", file=sys.stderr)
+        return 1
+
+    if args.subcommand == "confirm-cloud":
+        from devswarm.platform.outbound_filter import OutboundFilter
+
+        filt = OutboundFilter(swarm_dir=args.swarm_dir)
+        filt.record_acknowledgment(provider=args.provider, model=args.model)
+        print(f"✅ Recorded cloud usage confirmation in {Path(args.swarm_dir) / 'cloud_ack.json'} ({args.provider})")
+        return 0
+
+    if args.subcommand == "release":
+        from devswarm.platform.release import (
+            ReleaseGateError,
+            generate_sbom_and_provenance,
+            promote_release,
+            run_staging_smoke_and_rollback,
+        )
+        try:
+            if args.action == "provenance":
+                prov = generate_sbom_and_provenance(
+                    artifact_path=args.artifact,
+                    repo_path=args.repo,
+                    output_dir=args.output_dir,
+                )
+                print(f"✅ Provenance & SBOM recorded: digest={prov['artifact_digest'][:16]} commit={prov['commit_sha'][:12]}")
+                return 0 if prov["security_scan"]["passed"] else 1
+            elif args.action == "stage-and-rollback":
+                res = run_staging_smoke_and_rollback(
+                    artifact_path=args.artifact,
+                    provenance_path=args.provenance,
+                    output_dir=args.output_dir,
+                    rto_target_s=args.rto_seconds,
+                )
+                print(
+                    f"✅ Staging smoke passed & rollback drill met RTO "
+                    f"({res['rollback']['rollback_duration_s']}s <= {args.rto_seconds}s)"
+                )
+                return 0
+            elif args.action == "promote":
+                rec = promote_release(
+                    provenance_path=args.provenance,
+                    staging_path=args.staging,
+                    rollback_path=args.rollback,
+                    owner=args.owner,
+                    slo_targets={
+                        "availability_target": "99.0%",
+                        "rto_seconds": args.rto_seconds,
+                        "health_signals": [
+                            "config_validate_exit_0",
+                            "staging_smoke_passed",
+                            "rollback_rto_met",
+                        ],
+                    },
+                    incident_workflow_ref=args.incident_ref,
+                    output_dir=args.output_dir,
+                    live_prod_authorized=args.live_prod_authorized,
+                )
+                print(
+                    f"✅ Promotion record created ({rec['promotion_status']}): "
+                    f"digest={rec['artifact_digest'][:16]} owner={rec['release_owner']}"
+                )
+                return 0
+        except ReleaseGateError as exc:
+            print(f"❌ Release gate blocked: {exc}", file=sys.stderr)
+            return 1
+
+    if args.subcommand == "approve-task":
+        swarm_runs = Path(".swarm/runs")
+        target_id = getattr(args, "run_id", None)
+        if not target_id and swarm_runs.exists():
+            runs = sorted([d.name for d in swarm_runs.iterdir() if d.is_dir()])
+            target_id = runs[-1] if runs else None
+        task_id = getattr(args, "task_id", None) or getattr(args, "task_id_arg", None)
+        if not target_id or not task_id:
+            print("❌ Both run ID and task ID are required for approve-task.", file=sys.stderr)
+            return 1
+        repo_dir = getattr(args, "repo", None) or "."
+        orch = DevOrchestrator(repo_path=repo_dir, goal="", resume_run_id=target_id, sandbox=MockSandbox())
+        try:
+            orch.approve_task(task_id=task_id, actor=getattr(args, "actor", ""), notes=getattr(args, "notes", ""))
+            return 0
+        except Exception as exc:
+            print(f"❌ Task approval failed: {exc}", file=sys.stderr)
+            return 1
+
+    if args.subcommand == "retry-task":
+        from devswarm.platform.taskqueue import TaskQueue
+
+        swarm_runs = Path(".swarm/runs")
+        target_id = getattr(args, "run_id", None)
+        if not target_id and swarm_runs.exists():
+            runs = sorted([d.name for d in swarm_runs.iterdir() if d.is_dir()])
+            target_id = runs[-1] if runs else None
+        task_id = getattr(args, "task_id", None) or getattr(args, "task_id_arg", None)
+        if not target_id or not task_id or not (swarm_runs / target_id / "tasks.db").exists():
+            print("❌ Valid run ID and task ID are required for retry-task.", file=sys.stderr)
+            return 1
+        tq = TaskQueue(db_path=swarm_runs / target_id / "tasks.db")
+        if tq.retry_task(task_id):
+            print(f"✅ Task [{task_id}] reset to READY in run {target_id}. Resume with: python main.py --resume {target_id}")
+            return 0
+        print(f"❌ Could not reset task [{task_id}] in run {target_id}.", file=sys.stderr)
+        return 1
+
     if args.subcommand in ("approve-spec", "approve-design"):
         import json
-        from datetime import datetime, timezone
+        from devswarm.pipeline import PipelineController
+        from devswarm.platform.events import EventLog
         swarm_runs = Path(".swarm/runs")
         target_id = getattr(args, "run_id", None) or getattr(args, "run_id_arg", None)
         if not target_id and swarm_runs.exists():
@@ -301,16 +466,32 @@ async def async_main(args: argparse.Namespace) -> int:
 
         run_dir = swarm_runs / target_id
         notes = getattr(args, "notes", "Approved via CLI")
+        actor = getattr(args, "actor", "")
+        manifest_repo = "."
+        manifest_base_sha = ""
+        manifest_path = run_dir / "manifest.json"
+        if manifest_path.exists():
+            try:
+                m_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest_repo = m_data.get("target_repo", ".") or "."
+                manifest_base_sha = m_data.get("target_commit", "") or ""
+            except Exception:
+                pass
 
+        ctrl = PipelineController(
+            run_id=target_id,
+            repo_path=manifest_repo,
+            artifacts_dir=run_dir / "artifacts",
+            event_log=EventLog(run_dir=run_dir, run_id=target_id),
+            sandbox=MockSandbox(),
+        )
         if args.subcommand == "approve-spec":
-            marker = run_dir / "SPEC_APPROVED"
-            marker.write_text(json.dumps({"approved_at": datetime.now(timezone.utc).isoformat(), "run_id": target_id, "notes": notes}, indent=2), encoding="utf-8")
-            print(f"✅ Specification approved for run {target_id}. Resume pipeline with: python main.py --resume {target_id}")
+            ctrl.approve_spec(notes=notes, actor=actor, base_sha=manifest_base_sha)
+            print(f"   Resume pipeline with: python main.py --resume {target_id}")
             return 0
         else:
-            marker = run_dir / "DESIGN_APPROVED"
-            marker.write_text(json.dumps({"approved_at": datetime.now(timezone.utc).isoformat(), "run_id": target_id, "notes": notes}, indent=2), encoding="utf-8")
-            print(f"✅ Architecture design approved for run {target_id}. Resume pipeline with: python main.py --resume {target_id}")
+            ctrl.approve_design(notes=notes, actor=actor, base_sha=manifest_base_sha)
+            print(f"   Resume pipeline with: python main.py --resume {target_id}")
             return 0
 
     # 2. Main Software Engineering Swarm Execution

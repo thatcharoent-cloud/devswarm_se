@@ -22,8 +22,12 @@ dependencies = [
 [project.scripts]
 devswarm = "main:main"
 
+[tool.setuptools]
+py-modules = ["main"]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 include = ["devswarm*"]
 
-[tool.setuptools]
-py-modules = ["main"]
+[tool.setuptools.package-data]
+devswarm = ["default_config/*.yaml"]

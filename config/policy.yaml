@@ -93,6 +93,15 @@ cloud_data_policy:
 
   # Allowed content classes per role
   allowed_content_classes_per_role:
+    orchestrator:
+      - "goal"
+      - "spec"
+      - "architecture"
+      - "repo_map"
+      - "user_answers"
+      - "interface_stubs"
+      - "test_files"
+      - "gate_logs"
     pm:
       - "goal"
       - "spec"
@@ -120,10 +129,30 @@ cloud_data_policy:
       - "test_files"
       - "gate_logs"
       - "diffs"                # Requires --cloud-sees-code if sent to cloud provider
+      - "source_code"          # Requires --cloud-sees-code if sent to cloud provider
+    frontend:
+      - "goal"
+      - "spec"
+      - "architecture"
+      - "interface_stubs"
+      - "gate_logs"
+      - "source_code"          # Requires --cloud-sees-code if routed to cloud provider
+    security:
+      - "goal"
+      - "spec"
+      - "architecture"
+      - "gate_logs"
+      - "diffs"                # Requires --cloud-sees-code if routed to cloud provider
+    devops:
+      - "goal"
+      - "spec"
+      - "architecture"
+      - "gate_logs"
+      - "source_code"          # Requires --cloud-sees-code if routed to cloud provider
     backend:
-      - "*"                    # Local Ollama only
+      - "*"                    # Local Ollama by default; gated if cloud
     tester:
-      - "*"                    # Local Ollama only
+      - "*"                    # Local Ollama by default; gated if cloud
 
   # Regex patterns automatically redacted before any cloud call is dispatched
   redaction_patterns:

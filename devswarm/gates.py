@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 import yaml
 
+from devswarm.platform.config_loader import resolve_config_path
 from devswarm.platform.events import SECRET_PATTERNS, redact_secrets, truncate_output
 from devswarm.platform.sandbox import Sandbox, CommandResult
 
@@ -155,8 +156,8 @@ class GateRunner:
         policy_config_path: str | Path = DEFAULT_POLICY_CONFIG_PATH,
     ) -> None:
         self.sandbox = sandbox
-        self.gates_config_path = Path(gates_config_path)
-        self.policy_config_path = Path(policy_config_path)
+        self.gates_config_path = resolve_config_path(gates_config_path)
+        self.policy_config_path = resolve_config_path(policy_config_path)
         self.gates: dict[str, GateConfig] = {}
         self.high_risk_patterns: list[str] = []
         self._load_configs()
@@ -232,15 +233,17 @@ class GateRunner:
 
         # Find python files among modified files
         py_files = [f for f in files if f.endswith(".py")]
-        if not py_files:
-            # Fallback: scan worktree for any python files
+        if not py_files and not files:
+            # Cumulative check fallback: scan worktree for python source files
+            ignored_dirs = {".git", ".swarm", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
             py_files = [
                 str(p.relative_to(worktree_path))
-                for p in worktree_path.glob("**/*.py")
-                if not any(part.startswith(".") for part in p.relative_to(worktree_path).parts)
+                for p in worktree_path.rglob("*.py")
+                if not any(part in ignored_dirs or part.startswith(".") for part in p.relative_to(worktree_path).parts)
             ]
         files_arg = " ".join(py_files) if py_files else "."
-        stack = self._detect_project_stack(worktree_path, files, py_files)
+        stacks = self._detect_project_stacks(worktree_path, files, py_files)
+        stack = stacks[0]
 
         suite_results: dict[str, GateResult] = {}
         all_passed = True
@@ -260,11 +263,15 @@ class GateRunner:
             if gate.type == "builtin_security_scan" or gate_name == "security":
                 # Builtin Security Scan
                 sec_errors: list[str] = []
-                # Scan modified files
+                # Scan modified files, or recursively scan all non-ignored repo source files on cumulative check
                 target_paths = [worktree_path / f for f in files if (worktree_path / f).exists()]
                 if not target_paths:
-                    # If modified files not specified, scan python files in worktree root
-                    target_paths = list(worktree_path.glob("*.py"))
+                    ignored_dirs = {".git", ".swarm", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
+                    target_paths = [
+                        p
+                        for p in worktree_path.rglob("*.py")
+                        if not any(part in ignored_dirs or part.startswith(".") for part in p.relative_to(worktree_path).parts)
+                    ]
 
                 for p in target_paths:
                     sec_errors.extend(self.security_scanner.scan_file_for_secrets(p))
@@ -319,17 +326,26 @@ class GateRunner:
                 )
 
                 gate_duration = time.monotonic() - gate_start
-                passed = res_cmd.exit_code == 0
+                passed = res_cmd.exit_code == 0 and not getattr(res_cmd, "timed_out", False) and not getattr(res_cmd, "denied", False)
 
-                # Special case for test gate (pytest): exit code 5 means no tests were collected.
-                # If no test files exist in the worktree yet (e.g. backend building initial files), it's not a failure.
+                # Pytest exit code 5 means zero tests were collected.
+                # Only tolerate exit code 5 during early mid-task non-test edits when zero test files exist yet.
+                # Final cumulative checks (modified_files == [] and no test_scope) or scoped test runs MUST fail on empty collection.
                 if gate_name == "test" and res_cmd.exit_code == 5:
                     test_files = list(worktree_path.glob("**/test_*.py")) + list(worktree_path.glob("**/*_test.py"))
-                    if not test_files:
+                    is_cumulative_final = not modified_files and not test_scope
+                    has_test_file_changes = any(
+                        Path(f).name.startswith("test_") or Path(f).name.endswith("_test.py")
+                        for f in modified_files
+                    )
+                    if not test_files and not is_cumulative_final and not test_scope and not has_test_file_changes:
                         passed = True
 
                 stderr_text = redact_secrets(res_cmd.stderr)
-                error_msg = None if passed else f"Command '{cmd}' failed with exit code {res_cmd.exit_code}"
+                if gate_name == "test" and res_cmd.exit_code == 5 and not passed:
+                    error_msg = "Pytest collected 0 tests (exit code 5); acceptance tests are missing or uncollectable."
+                else:
+                    error_msg = None if passed else f"Command '{cmd}' failed with exit code {res_cmd.exit_code}"
 
                 if gate_name == "compile":
                     web_errs = self._check_web_syntax(worktree_path, files)
@@ -356,6 +372,44 @@ class GateRunner:
             if gate.required and not res.passed:
                 all_passed = False
                 failing_gates.append(gate_name)
+
+            # In mixed-stack repos (e.g. Python API + Node web frontend), also execute secondary stack checks
+            if gate.type != "builtin_security_scan" and gate_name != "security" and not e2e_override:
+                for extra_stack in stacks[1:]:
+                    extra_cmd = self._resolve_gate_command(gate_name, gate.command, extra_stack, worktree_path, files_arg, test_scope)
+                    if not extra_cmd:
+                        continue
+                    extra_start = time.monotonic()
+                    extra_res_cmd = self.sandbox.run_command(
+                        command=extra_cmd,
+                        worktree_dir=worktree_path,
+                        timeout=gate.timeout_s,
+                    )
+                    extra_passed = (
+                        extra_res_cmd.exit_code == 0
+                        and not getattr(extra_res_cmd, "timed_out", False)
+                        and not getattr(extra_res_cmd, "denied", False)
+                    )
+                    if gate_name == "test" and extra_res_cmd.exit_code == 5:
+                        test_files = list(worktree_path.glob("**/test_*.py")) + list(worktree_path.glob("**/*_test.py"))
+                        if not test_files and modified_files and not test_scope:
+                            extra_passed = True
+                    extra_key = f"{gate_name}:{extra_stack}"
+                    extra_gate_res = GateResult(
+                        name=extra_key,
+                        stage=gate_name,
+                        passed=extra_passed,
+                        exit_code=extra_res_cmd.exit_code if extra_passed or extra_res_cmd.exit_code != 0 else 1,
+                        stdout=redact_secrets(extra_res_cmd.stdout),
+                        stderr=redact_secrets(extra_res_cmd.stderr),
+                        duration_s=time.monotonic() - extra_start,
+                        error_message=None if extra_passed else f"[{extra_stack}] Command '{extra_cmd}' failed with exit code {extra_res_cmd.exit_code}",
+                        required=gate.required,
+                    )
+                    suite_results[extra_key] = extra_gate_res
+                    if gate.required and not extra_gate_res.passed:
+                        all_passed = False
+                        failing_gates.append(extra_key)
 
         total_duration = time.monotonic() - start_time
 
@@ -477,6 +531,31 @@ class GateRunner:
                     logger.debug("node --check skipped for %s: %s", rel, exc)
 
         return errors
+
+    @staticmethod
+    def _detect_project_stacks(worktree_path: Path, files: list[str], py_files: list[str]) -> list[str]:
+        """Detect all applicable language/runtime stacks present in modified files or repository root."""
+        primary = GateRunner._detect_project_stack(worktree_path, files, py_files)
+        stacks: list[str] = [primary]
+
+        has_py = bool(py_files) or any(
+            (worktree_path / marker).exists() for marker in ("pyproject.toml", "requirements.txt", "pytest.ini", "setup.py")
+        )
+        has_node = (worktree_path / "package.json").exists() or any(
+            f.endswith((".ts", ".tsx", ".js", ".jsx")) for f in files
+        )
+        has_go = (worktree_path / "go.mod").exists() or any(f.endswith(".go") for f in files)
+        has_rust = (worktree_path / "Cargo.toml").exists() or any(f.endswith(".rs") for f in files)
+
+        if has_py and "python" not in stacks:
+            stacks.append("python")
+        if has_node and "node" not in stacks:
+            stacks.append("node")
+        if has_go and "go" not in stacks:
+            stacks.append("go")
+        if has_rust and "rust" not in stacks:
+            stacks.append("rust")
+        return stacks
 
     @staticmethod
     def _detect_project_stack(worktree_path: Path, files: list[str], py_files: list[str]) -> str:

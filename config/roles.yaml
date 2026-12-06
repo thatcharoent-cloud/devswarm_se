@@ -100,7 +100,7 @@ roles:
     provider: "siliconflow"
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     thinking: false
-    max_tokens: 4096
+    max_tokens: 8192
     budget_usd: 1.00
     search_enabled: true
     allowed_content_classes: ["*"]

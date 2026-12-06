@@ -127,6 +127,8 @@ class SwarmReviewer:
         reviewer_model: str | None = None,
         default_model: str = "qwen3.5:9b",
         num_ctx: int = 16384,
+        cloud_gateway: Any = None,
+        run_id: str = "",
     ) -> None:
         self.client = client
         self.provider = provider
@@ -136,6 +138,20 @@ class SwarmReviewer:
         self.reviewer_model = reviewer_model or os.getenv("REVIEWER_MODEL") or default_model
         self.default_model = default_model
         self.num_ctx = num_ctx
+        self.cloud_gateway = cloud_gateway
+        self.run_id = run_id
+
+    @staticmethod
+    def _extract_diff_files(diff: str) -> list[str]:
+        files: list[str] = []
+        for line in diff.splitlines():
+            if line.startswith("diff --git "):
+                parts = line.split()
+                if len(parts) >= 4:
+                    fpath = parts[3].lstrip("b/")
+                    if fpath not in files:
+                        files.append(fpath)
+        return files
 
     def get_diff(self, base_commit: str, integration_branch: str) -> str:
         """Extract git diff from base_commit to integration_branch."""
@@ -199,6 +215,8 @@ class SwarmReviewer:
             args={"round": review_round, "multi_agent": bool(multi_agent and diff.strip())},
         )
 
+        diff_files = self._extract_diff_files(diff)
+
         # Layer 1 & 2: Parallel Finders + Skeptic Verifier when multi_agent peer review is active
         verified_findings: list[ReviewFinding] = []
         filtered_noise = 0
@@ -215,6 +233,7 @@ class SwarmReviewer:
                 gate_summary=gate_summary,
                 review_rules=review_rules,
                 spec_summary=spec_summary,
+                diff_files=diff_files,
             )
             if candidates:
                 verified_raw, dropped_skeptic = await self._verify_findings_skeptic(
@@ -222,6 +241,7 @@ class SwarmReviewer:
                     diff=diff,
                     gate_summary=gate_summary,
                     review_rules=review_rules,
+                    diff_files=diff_files,
                 )
                 verified_findings, dropped_dedup = deduplicate_and_rank_findings(verified_raw, drop_nits=True)
                 filtered_noise = dropped_skeptic + dropped_dedup
@@ -256,6 +276,7 @@ class SwarmReviewer:
             user_content=user_content,
             schema=ReviewReport.model_json_schema(),
             max_tokens=4096,
+            file_names=diff_files,
         )
 
         try:
@@ -319,19 +340,36 @@ class SwarmReviewer:
         user_content: str,
         schema: dict[str, Any],
         max_tokens: int = 2048,
+        file_names: list[str] | None = None,
     ) -> Any:
-        """Unified provider/Ollama chat wrapper with token budget recording."""
+        """Unified provider/Ollama chat wrapper with CloudGateway enforcement and token budget recording."""
         if self.provider:
-            resp = await self.provider.chat(
-                model=self.reviewer_model,
-                messages=[
-                    ChatMessage(role="system", content=system_prompt),
-                    ChatMessage(role="user", content=user_content),
-                ],
-                response_format=schema,
-                temperature=0.1,
-                max_tokens=max_tokens,
-            )
+            messages = [
+                ChatMessage(role="system", content=system_prompt),
+                ChatMessage(role="user", content=user_content),
+            ]
+            c_classes = ["goal", "spec", "gate_logs"] + (["diffs"] if file_names else [])
+            if self.cloud_gateway is not None:
+                resp = await self.cloud_gateway.chat(
+                    provider=self.provider,
+                    model=self.reviewer_model,
+                    messages=messages,
+                    role="reviewer",
+                    content_classes=c_classes,
+                    file_names=file_names,
+                    run_id=self.run_id,
+                    response_format=schema,
+                    temperature=0.1,
+                    max_tokens=max_tokens,
+                )
+            else:
+                resp = await self.provider.chat(
+                    model=self.reviewer_model,
+                    messages=messages,
+                    response_format=schema,
+                    temperature=0.1,
+                    max_tokens=max_tokens,
+                )
             self.budget.record_call(
                 model=self.reviewer_model,
                 input_tokens=resp.usage.input_tokens,
@@ -373,6 +411,7 @@ class SwarmReviewer:
         gate_summary: str,
         review_rules: str,
         spec_summary: str,
+        diff_files: list[str] | None = None,
     ) -> list[ReviewFinding]:
         """Run two independent bug-finder perspectives concurrently."""
         perspectives = [
@@ -402,7 +441,7 @@ class SwarmReviewer:
 
         async def run_one(name: str, sys_msg: str) -> list[ReviewFinding]:
             try:
-                resp = await self._invoke_chat(sys_msg, shared_prompt, schema, max_tokens=1500)
+                resp = await self._invoke_chat(sys_msg, shared_prompt, schema, max_tokens=1500, file_names=diff_files)
                 parsed = FinderFindingsList.model_validate(resp.parsed_json())
                 self.event_log.emit("peer_finder_done", args={"finder": name, "candidates": len(parsed.findings)})
                 return parsed.findings
@@ -419,6 +458,7 @@ class SwarmReviewer:
         diff: str,
         gate_summary: str,
         review_rules: str,
+        diff_files: list[str] | None = None,
     ) -> tuple[list[ReviewFinding], int]:
         """Challenge candidate findings with an independent Skeptic Verifier to drop false positives."""
         indexed = "\n".join(
@@ -443,6 +483,7 @@ class SwarmReviewer:
                 user_prompt,
                 VerifierVerdict.model_json_schema(),
                 max_tokens=1024,
+                file_names=diff_files,
             )
             verdict = VerifierVerdict.model_validate(resp.parsed_json())
             valid_idxs = {i for i in verdict.confirmed_indices if 0 <= i < len(candidates)}

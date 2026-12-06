@@ -108,28 +108,31 @@ class RedCheckValidator:
         test_suite: QATestSuite,
         sandbox: BaseSandbox,
         worktree_dir: str = ".",
+        allow_overwrite_paths: set[str] | None = None,
     ) -> tuple[bool, str]:
         """
         Runs RED-check in the sandbox.
         Returns (True, message) if tests collect and fail as expected,
-        or raises QASyntaxOrImportError / QAVacuousTestsError.
+        or raises QASyntaxOrImportError / QAVacuousTestsError / QARedCheckError.
         """
-        # 1. Write test files into worktree
+        worktree_path = Path(worktree_dir).resolve()
+        allowed_overwrite = set(allow_overwrite_paths or ())
+
+        # 1. Write test files into worktree without overwriting unrelated pre-existing tests
         for tf in test_suite.test_files:
-            p = (Path(worktree_dir) / tf.path).resolve()
+            p = (worktree_path / tf.path).resolve()
+            try:
+                p.relative_to(worktree_path)
+            except ValueError as exc:
+                raise QARedCheckError(f"QA test path '{tf.path}' escapes worktree root.") from exc
+            if p.exists():
+                existing = p.read_text(encoding="utf-8", errors="ignore")
+                if existing != tf.content and tf.path not in allowed_overwrite and existing.strip():
+                    raise QARedCheckError(
+                        f"Refusing to overwrite pre-existing test file '{tf.path}' with QA generated content."
+                    )
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(tf.content, encoding="utf-8")
-
-        worktree_path = Path(worktree_dir)
-        import shutil
-        if worktree_path.exists():
-            for p in worktree_path.iterdir():
-                if p.is_dir() and not p.name.startswith("."):
-                    if not p.name.isidentifier() and p.name not in ("tests", "docs", ".github", ".swarm"):
-                        try:
-                            shutil.rmtree(p)
-                        except Exception:
-                            pass
 
         tests_dir = worktree_path / "tests"
         if tests_dir.exists():
@@ -148,19 +151,30 @@ class RedCheckValidator:
                 encoding="utf-8",
             )
         pytest_ini = worktree_path / "pytest.ini"
-        pytest_ini.write_text(f"[pytest]\npythonpath = .\n{testpaths_cfg}", encoding="utf-8")
+        if not pytest_ini.exists():
+            pytest_ini.write_text(f"[pytest]\npythonpath = .\n{testpaths_cfg}", encoding="utf-8")
 
         # 2. Check test collection (must compile and collect cleanly)
         collect_res = sandbox.run_command("pytest --collect-only -q", worktree_dir=worktree_dir)
+        if getattr(collect_res, "timed_out", False) or getattr(collect_res, "denied", False):
+            raise QARedCheckError(
+                f"QA test collection could not run cleanly (timed_out={getattr(collect_res, 'timed_out', False)}, "
+                f"denied={getattr(collect_res, 'denied', False)})."
+            )
         if collect_res.exit_code != 0:
             error_output = (collect_res.stderr or collect_res.stdout).strip()
             raise QASyntaxOrImportError(
                 f"QA tests failed collection (syntax or import error):\n{error_output}"
             )
 
-        # 3. Run test execution (must fail before implementation)
+        # 3. Run test execution (must fail due to unimplemented stubs/assertions, not infra errors)
         run_res = sandbox.run_command("pytest -q", worktree_dir=worktree_dir)
         combined_output = (run_res.stdout + "\n" + run_res.stderr).strip()
+
+        if getattr(run_res, "timed_out", False) or getattr(run_res, "denied", False):
+            raise QARedCheckError(
+                f"QA RED-check aborted due to command timeout/denial:\n{combined_output}"
+            )
 
         # If tests pass completely without implementation, they are vacuous
         if run_res.exit_code == 0:
@@ -174,6 +188,9 @@ class RedCheckValidator:
             or "AssertionError" in combined_output
             or "TypeError" in combined_output
             or "AttributeError" in combined_output
+            or "NameError" in combined_output
+            or "ValueError" in combined_output
+            or "KeyError" in combined_output
         )
         if not has_stub_failures and (
             "SyntaxError:" in combined_output
@@ -184,6 +201,11 @@ class RedCheckValidator:
                 f"QA tests crashed with syntax or import failure:\n{combined_output}"
             )
 
-        # Non-zero exit code with assertion or NotImplementedError is successful RED condition
+        # Pytest exit code 1 = tests collected and failed; exit codes 2/3/4/5/124/126/127 or signals are infra/usage errors
+        if run_res.exit_code != 1 or not (has_stub_failures or "FAILED " in combined_output):
+            raise QARedCheckError(
+                f"QA RED-check failed with non-test infrastructure/usage exit code {run_res.exit_code}:\n{combined_output}"
+            )
+
         logger.info("RED-check PASSED: Tests collected cleanly and failed against stubs as expected.")
         return True, "RED-check PASSED: Tests fail against stubs as expected."

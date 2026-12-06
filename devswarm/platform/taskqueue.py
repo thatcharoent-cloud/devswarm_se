@@ -55,6 +55,8 @@ class SwarmTask:
     max_retries: int = 2
     error: str = ""
     result_summary: str = ""
+    commit_sha: str = ""
+    merge_sha: str = ""
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
@@ -76,6 +78,8 @@ class SwarmTask:
             "max_retries": self.max_retries,
             "error": self.error,
             "result_summary": self.result_summary,
+            "commit_sha": self.commit_sha,
+            "merge_sha": self.merge_sha,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -124,6 +128,10 @@ class TaskQueue:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
             if "test_scope" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN test_scope TEXT NOT NULL DEFAULT '[]'")
+            if "commit_sha" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN commit_sha TEXT NOT NULL DEFAULT ''")
+            if "merge_sha" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN merge_sha TEXT NOT NULL DEFAULT ''")
 
     def add_tasks(self, tasks: list[SwarmTask]) -> None:
         """Add tasks to queue. If a task has no dependencies, it begins as READY."""
@@ -188,6 +196,48 @@ class TaskQueue:
         if state in (TaskState.DONE, TaskState.FAILED, TaskState.BLOCKED, TaskState.NEEDS_HUMAN):
             self.resolve_dependencies()
 
+    def record_checkpoint(self, task_id: str, commit_sha: str = "", merge_sha: str = "") -> None:
+        """Persist git commit/merge checkpoints for a task across restarts."""
+        now = time.time()
+        with self._get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET commit_sha = CASE WHEN ? != '' THEN ? ELSE commit_sha END,
+                    merge_sha = CASE WHEN ? != '' THEN ? ELSE merge_sha END,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (commit_sha, commit_sha, merge_sha, merge_sha, now, task_id),
+            )
+
+    def retry_task(self, task_id: str) -> bool:
+        """Reset a FAILED/BLOCKED/NEEDS_HUMAN task back to READY and unblock any downstream BLOCKED dependents."""
+        t = self.get_task(task_id)
+        if not t or t.state == TaskState.DONE:
+            return False
+        now = time.time()
+        with self._get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET state = ?, error = '', updated_at = ?
+                WHERE id = ?
+                """,
+                (TaskState.READY.value, now, task_id),
+            )
+            # Reset downstream tasks that were blocked solely because this task failed/paused
+            for row in conn.execute("SELECT id, depends_on, state, error FROM tasks").fetchall():
+                if row["state"] == TaskState.BLOCKED.value:
+                    deps = json.loads(row["depends_on"])
+                    if task_id in deps or (row["error"] or "").startswith("Blocked by upstream task failure"):
+                        conn.execute(
+                            "UPDATE tasks SET state = ?, error = '', updated_at = ? WHERE id = ?",
+                            (TaskState.PENDING.value, now, row["id"]),
+                        )
+        self.resolve_dependencies()
+        return True
+
     def insert_subtasks(self, parent_task_id: str, subtasks: list[SwarmTask]) -> None:
         """Dynamically split a task by replacing it with subtasks and rewiring dependents."""
         if not subtasks:
@@ -216,6 +266,13 @@ class TaskQueue:
         task_map = {t.id: t for t in tasks}
 
         for t in tasks:
+            # Re-evaluate blocked tasks in case an upstream NEEDS_HUMAN blocker was approved -> DONE
+            if t.state == TaskState.BLOCKED and t.error.startswith("Blocked by upstream task failure"):
+                deps = [task_map.get(dep_id) for dep_id in t.depends_on]
+                if all(d and d.state == TaskState.DONE for d in deps):
+                    self.set_state(t.id, TaskState.READY, error="")
+                    continue
+
             if t.state != TaskState.PENDING:
                 continue
 
@@ -316,6 +373,8 @@ class TaskQueue:
             max_retries=row["max_retries"],
             error=row["error"],
             result_summary=row["result_summary"],
+            commit_sha=row["commit_sha"] if "commit_sha" in row.keys() and row["commit_sha"] else "",
+            merge_sha=row["merge_sha"] if "merge_sha" in row.keys() and row["merge_sha"] else "",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

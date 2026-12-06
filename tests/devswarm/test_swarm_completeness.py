@@ -241,6 +241,7 @@ async def test_orchestrator_auto_replan_splits_failed_task(tmp_path: Path) -> No
         mock_mode=False,
     )
     orch.client = FakeCloudClient(name="fake_cloud")
+    orch.outbound_filter.record_acknowledgment("fake_cloud", "test")
     t = SwarmTask(id="t1", title="Big task", role="backend", description="Do everything", write_scope=["app.py"])
     orch.task_queue.add_tasks([t])
 
@@ -284,8 +285,26 @@ def test_approval_ignores_transient_pycache_and_ds_store(tmp_path: Path) -> None
     session = wm.create_task_worktree("t1")
     (session.worktree_path / "app.py").write_text("x = 2\n", encoding="utf-8")
     wm.commit_changes("t1", "Update x")
-    wm.merge_task_branch("t1")
+    cand_sha = wm.merge_task_branch("t1")
     wm.remove_worktree("t1")
+
+    from devswarm.platform.readiness import evaluate_run_readiness, resolve_git_sha
+
+    readiness = evaluate_run_readiness(
+        run_id=run_id,
+        run_dir=run_dir,
+        repo_path=repo,
+        base_sha=resolve_git_sha(repo, "main"),
+        candidate_sha=cand_sha,
+        integration_branch=f"swarm/{run_id}",
+        gates_passed=True,
+        gate_summary="PASSED",
+        high_risk_files=[],
+        review_verdict="APPROVE",
+        reviewer_confidence=0.95,
+        traceability_ready=True,
+    )
+    readiness.save(run_dir)
 
     # Simulate transient untracked files created during final quality gates
     (repo / "__pycache__").mkdir()
@@ -527,6 +546,7 @@ async def test_auto_replan_drops_deferred_missing_test_scope(tmp_path: Path) -> 
         swarm_dir=tmp_path / ".swarm",
         mock_mode=False,
     )
+    orch.outbound_filter.record_acknowledgment("dummy", "test")
     t7 = SwarmTask(
         id="T7",
         title="Integration test",

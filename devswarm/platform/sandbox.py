@@ -276,10 +276,34 @@ class DockerSandbox(Sandbox):
                 duration_s=elapsed,
             )
 
+    _SENSITIVE_ENV_PREFIXES = (
+        "ANTHROPIC_",
+        "OPENAI_",
+        "DEEPSEEK_",
+        "GEMINI_",
+        "GOOGLE_API",
+        "PERPLEXITY_",
+        "BRAVE_",
+        "SILICONFLOW_",
+        "AWS_",
+        "AZURE_",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "DEVSWARM_DASHBOARD_TOKEN",
+    )
+    _SENSITIVE_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_PRIVATE_KEY")
+
     def _run_local(self, command: str, cwd: Path, timeout: float) -> CommandResult:
         """Fallback local runner only when explicitly permitted via --unsafe-local-exec."""
         start = time.monotonic()
-        env = dict(os.environ)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not (
+                any(k.upper().startswith(pref) for pref in self._SENSITIVE_ENV_PREFIXES)
+                or any(k.upper().endswith(suf) for suf in self._SENSITIVE_ENV_SUFFIXES)
+            )
+        }
         # Ensure active Python environment bin dir (e.g. .venv/bin) is in PATH
         py_bin_dir = str(Path(sys.executable).parent)
         env["PATH"] = f"{py_bin_dir}:{env.get('PATH', '')}"

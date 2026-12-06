@@ -11,6 +11,14 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
+# Python packaging build artifacts
+build/
+dist/
+*.egg-info/
+
+# Temporary local CI workflow exclusion
+.github/workflows/ci.yml
+
 # Virtual environments
 .venv/
 venv/

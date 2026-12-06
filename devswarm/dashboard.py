@@ -8,6 +8,7 @@ track task DAG progress, read spec/architecture/PR artifacts, and approve gates.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -17,6 +18,7 @@ from urllib.parse import urlparse
 from devswarm.approval import ApprovalManager
 from devswarm.pipeline import PipelineController
 from devswarm.platform.events import EventLog
+from devswarm.platform.readiness import ReadinessRecord, default_operator_actor
 from devswarm.platform.sandbox import MockSandbox
 
 
@@ -43,6 +45,14 @@ class DashboardDataProvider:
                 except Exception:
                     pass
             tasks = self._read_tasks(d / "tasks.db")
+            readiness_info: dict[str, Any] | None = None
+            try:
+                rec = ApprovalManager(swarm_dir=self.swarm_dir).inspect_readiness(run_id=d.name)
+                readiness_info = rec.to_dict()
+            except Exception:
+                rec = ReadinessRecord.load(d)
+                if rec is not None:
+                    readiness_info = rec.to_dict()
             runs.append({
                 "run_id": d.name,
                 "goal": manifest.get("goal", ""),
@@ -55,6 +65,9 @@ class DashboardDataProvider:
                 "has_pr": (d / "PR.md").exists(),
                 "spec_approved": (d / "SPEC_APPROVED").exists(),
                 "design_approved": (d / "DESIGN_APPROVED").exists(),
+                "approved": (d / "APPROVED").exists(),
+                "rejected": (d / "REJECTED").exists(),
+                "readiness": readiness_info,
             })
         return runs
 
@@ -76,6 +89,13 @@ class DashboardDataProvider:
         spec_md = (artifacts_dir / "spec.md").read_text(encoding="utf-8") if (artifacts_dir / "spec.md").exists() else ""
         arch_md = (artifacts_dir / "architecture.md").read_text(encoding="utf-8") if (artifacts_dir / "architecture.md").exists() else ""
         pr_md = (run_dir / "PR.md").read_text(encoding="utf-8") if (run_dir / "PR.md").exists() else ""
+        readiness_info: dict[str, Any] | None = None
+        try:
+            readiness_info = ApprovalManager(swarm_dir=self.swarm_dir).inspect_readiness(run_id=run_id).to_dict()
+        except Exception:
+            rec = ReadinessRecord.load(run_dir)
+            if rec is not None:
+                readiness_info = rec.to_dict()
 
         return {
             "run_id": run_id,
@@ -83,6 +103,9 @@ class DashboardDataProvider:
             "tasks": self._read_tasks(run_dir / "tasks.db"),
             "spec_approved": (run_dir / "SPEC_APPROVED").exists(),
             "design_approved": (run_dir / "DESIGN_APPROVED").exists(),
+            "approved": (run_dir / "APPROVED").exists(),
+            "rejected": (run_dir / "REJECTED").exists(),
+            "readiness": readiness_info,
             "spec_md": spec_md,
             "architecture_md": arch_md,
             "pr_md": pr_md,
@@ -165,13 +188,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       `).join('');
       const artifactMap = { pr: d.pr_md, spec: d.spec_md, arch: d.architecture_md };
       const content = artifactMap[currentTab] || 'No artifact generated yet.';
+      const rd = d.readiness || {};
+      const stateText = rd.state ? `Readiness: <strong>${rd.state}</strong> | Candidate: <code>${(rd.candidate_sha||'').slice(0,12)}</code> | Base: <code>${(rd.base_sha||'').slice(0,12)}</code>` : 'No verification record yet.';
+      const blockersHtml = (rd.blockers && rd.blockers.length) ? `<div style="margin:10px 0;padding:10px;border:1px solid var(--err);border-radius:6px;font-size:12px;color:var(--err)">Blockers:<br>${rd.blockers.map(b => '• ' + b).join('<br>')}</div>` : '';
       document.getElementById('detail').innerHTML = `
         <h2 style="margin:0 0 6px">${d.run_id}</h2>
         <div style="color:var(--muted);font-size:14px">${(d.manifest && d.manifest.goal) || ''}</div>
+        <div style="margin-top:8px;font-size:12px;color:var(--muted)">${stateText}</div>
+        ${blockersHtml}
         <div class="toolbar">
           <button onclick="action('approve-spec')" ${d.spec_approved ? 'disabled' : ''}>${d.spec_approved ? 'Spec Approved ✓' : 'Approve Spec (Gate 1)'}</button>
           <button onclick="action('approve-design')" ${d.design_approved ? 'disabled' : ''}>${d.design_approved ? 'Design Approved ✓' : 'Approve Design (Gate 2)'}</button>
-          <button onclick="action('approve')" ${d.pr_md ? '' : 'disabled'}>Approve & Merge PR</button>
+          <button onclick="action('approve')" ${(rd.state === 'merge-ready' && !d.approved) ? '' : 'disabled'}>Approve & Merge PR</button>
+          <button class="secondary" onclick="action('approve', {risk_decision:'accepted'})" ${rd.state === 'verified' ? '' : 'disabled'}>Accept High-Risk & Merge</button>
+          <button class="secondary" onclick="action('reject', {reason:'Rejected via Dashboard'})" ${d.rejected ? 'disabled' : ''}>Reject PR</button>
           <button class="secondary" onclick="selectRun('${d.run_id}')">Refresh</button>
         </div>
         <table><thead><tr><th>ID</th><th>Role</th><th>State</th><th>Title</th></tr></thead><tbody>${rows}</tbody></table>
@@ -183,9 +213,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <pre>${content.replace(/</g,'&lt;')}</pre>
       `;
     }
-    async function action(act) {
+    async function action(act, extra) {
       if (!currentRun) return;
-      const res = await fetch('/api/runs/' + encodeURIComponent(currentRun) + '/' + act, { method: 'POST' });
+      const body = Object.assign({}, extra || {});
+      const res = await fetch('/api/runs/' + encodeURIComponent(currentRun) + '/' + act, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
       const data = await res.json();
       alert(data.message || data.error || 'Done');
       loadRuns();
@@ -238,36 +273,128 @@ def create_dashboard_handler(swarm_dir: Path | str = ".swarm") -> type[BaseHTTPR
                 return
             self._send_json(404, {"error": "Not found"})
 
+        def _read_post_body(self) -> dict[str, Any]:
+            length_raw = self.headers.get("Content-Length", "0")
+            try:
+                length = int(length_raw)
+            except ValueError:
+                length = 0
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(min(length, 65536)).decode("utf-8", errors="ignore")
+            try:
+                parsed_body = json.loads(raw)
+                return parsed_body if isinstance(parsed_body, dict) else {}
+            except Exception:
+                return {}
+
+        def _authorize_post(self, body: dict[str, Any]) -> tuple[bool, str]:
+            expected_token = os.getenv("DEVSWARM_DASHBOARD_TOKEN", "").strip()
+            if expected_token:
+                auth_hdr = self.headers.get("Authorization", "")
+                provided = auth_hdr.removeprefix("Bearer ").strip() if auth_hdr.startswith("Bearer ") else self.headers.get("X-DevSwarm-Token", "").strip()
+                if provided != expected_token:
+                    return False, "Unauthorized: valid dashboard bearer token required."
+                actor_from_hdr = self.headers.get("X-DevSwarm-Actor", "").strip() or str(body.get("actor", "")).strip()
+                if not actor_from_hdr:
+                    return False, "Operator attribution required: supply X-DevSwarm-Actor or 'actor' field."
+                return True, actor_from_hdr
+
+            actor_val = (
+                self.headers.get("X-DevSwarm-Actor", "").strip()
+                or str(body.get("actor", "")).strip()
+                or default_operator_actor()
+            )
+            return True, actor_val
+
         def do_POST(self) -> None:
             parsed = urlparse(self.path).path
             parts = [p for p in parsed.split("/") if p]
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "runs":
                 run_id, act = parts[2], parts[3]
                 run_dir = swarm_path / "runs" / run_id
+                if not run_dir.exists():
+                    self._send_json(404, {"ok": False, "error": f"Run '{run_id}' not found"})
+                    return
+                body = self._read_post_body()
+                auth_ok, auth_or_actor = self._authorize_post(body)
+                if not auth_ok:
+                    self._send_json(403, {"ok": False, "error": auth_or_actor})
+                    return
+                actor = auth_or_actor
+
+                manifest_repo = "."
+                manifest_base_sha = ""
+                manifest_path = run_dir / "manifest.json"
+                if manifest_path.exists():
+                    try:
+                        m_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                        manifest_repo = m_data.get("target_repo", ".") or "."
+                        manifest_base_sha = m_data.get("target_commit", "") or ""
+                    except Exception:
+                        pass
+
                 try:
                     if act in ("approve-spec", "approve-design"):
                         ctrl = PipelineController(
                             run_id=run_id,
-                            repo_path=".",
+                            repo_path=manifest_repo,
                             artifacts_dir=run_dir / "artifacts",
                             event_log=EventLog(run_dir=run_dir, run_id=run_id),
                             sandbox=MockSandbox(),
                         )
+                        notes = str(body.get("notes", "Approved via Web Dashboard"))
+                        risk_dec = str(body.get("risk_decision", "accepted"))
                         if act == "approve-spec":
-                            ctrl.approve_spec("Approved via Web Dashboard")
-                            self._send_json(200, {"ok": True, "message": f"Spec approved for {run_id}"})
+                            ctrl.approve_spec(notes=notes, actor=actor, risk_decision=risk_dec, base_sha=manifest_base_sha)
+                            self._send_json(200, {"ok": True, "actor": actor, "message": f"Spec approved for {run_id}"})
                         else:
-                            ctrl.approve_design("Approved via Web Dashboard")
-                            self._send_json(200, {"ok": True, "message": f"Design approved for {run_id}"})
+                            ctrl.approve_design(notes=notes, actor=actor, risk_decision=risk_dec, base_sha=manifest_base_sha)
+                            self._send_json(200, {"ok": True, "actor": actor, "message": f"Design approved for {run_id}"})
                         return
                     if act == "approve":
                         mgr = ApprovalManager(swarm_dir=swarm_path)
-                        mgr.approve_run(run_id=run_id)
-                        self._send_json(200, {"ok": True, "message": f"PR approved and merged for {run_id}"})
+                        risk_dec = str(body.get("risk_decision", ""))
+                        mgr.approve_run(run_id=run_id, actor=actor, risk_decision=risk_dec, source="dashboard")
+                        self._send_json(200, {"ok": True, "actor": actor, "message": f"PR approved and merged for {run_id}"})
+                        return
+                    if act == "reject":
+                        mgr = ApprovalManager(swarm_dir=swarm_path)
+                        reason = str(body.get("reason", "Operator rejected pull request via dashboard"))
+                        mgr.reject_run(run_id=run_id, reason=reason, actor=actor)
+                        self._send_json(200, {"ok": True, "actor": actor, "message": f"PR rejected for {run_id}"})
                         return
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                     return
+            if len(parts) == 6 and parts[0] == "api" and parts[1] == "runs" and parts[3] == "tasks" and parts[5] == "approve":
+                run_id, task_id = parts[2], parts[4]
+                run_dir = swarm_path / "runs" / run_id
+                if not run_dir.exists():
+                    self._send_json(404, {"ok": False, "error": f"Run '{run_id}' not found"})
+                    return
+                body = self._read_post_body()
+                auth_ok, auth_or_actor = self._authorize_post(body)
+                if not auth_ok:
+                    self._send_json(403, {"ok": False, "error": auth_or_actor})
+                    return
+                actor = auth_or_actor
+                try:
+                    from devswarm.dev_orchestrator import DevOrchestrator
+
+                    orch = DevOrchestrator(
+                        repo_path=".",
+                        goal="",
+                        swarm_dir=swarm_path,
+                        resume_run_id=run_id,
+                        sandbox=MockSandbox(),
+                    )
+                    notes = str(body.get("notes", "Approved via Web Dashboard"))
+                    merge_sha = orch.approve_task(task_id=task_id, actor=actor, notes=notes)
+                    self._send_json(200, {"ok": True, "actor": actor, "task_id": task_id, "merge_sha": merge_sha})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
             self._send_json(404, {"error": "Unknown action"})
 
     return DashboardHandler

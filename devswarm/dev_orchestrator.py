@@ -42,9 +42,11 @@ from devswarm.agents.loop import run_agent_loop, TaskExecutionResult
 from devswarm.gates import GateRunner, GateSuiteResult
 from devswarm.reviewer import SwarmReviewer, ReviewReport
 from devswarm.pr import PRGenerator
+from devswarm.llm.mock_llm import MockLLM
 from devswarm.llm.ollama_client import OllamaClient, OllamaChatResponse
 from devswarm.platform.artifacts import ArtifactStore
 from devswarm.platform.budget import SwarmBudget, BudgetExceededError
+from devswarm.platform.config_loader import resolve_config_path
 from devswarm.platform.events import EventLog, SwarmEvent
 from devswarm.platform.guards import (
     KillSwitch,
@@ -59,6 +61,11 @@ from devswarm.platform.guards import (
 )
 from devswarm.platform.manifest import build_manifest, RunManifest
 from devswarm.platform.memory import ProjectMemory
+from devswarm.platform.readiness import (
+    compute_policy_version,
+    evaluate_run_readiness,
+    resolve_git_sha,
+)
 from devswarm.platform.sandbox import Sandbox, DockerSandbox, MockSandbox
 from devswarm.platform.taskqueue import TaskQueue, SwarmTask, TaskState
 from devswarm.platform.worktrees import WorktreeManager, GitConflictError
@@ -66,7 +73,7 @@ from devswarm.tools.repo_map import generate_repo_map
 from devswarm.self_healing import TaskAttemptManager, CloudEscalationHandler, extract_failure_diagnostics
 from devswarm.scheduler import TwoPoolScheduler
 from devswarm.platform.budget import CloudBudgetTracker
-from devswarm.platform.outbound_filter import OutboundFilter
+from devswarm.platform.outbound_filter import CloudGateway, OutboundFilter
 from devswarm.providers.registry import ProviderRegistry
 from devswarm.providers.base import BaseProvider, ChatMessage
 from devswarm.traceability import TraceabilityMatrix
@@ -166,12 +173,10 @@ class DevOrchestrator:
         default_orch_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017" if self.orch_provider_name == "siliconflow" else "qwen3.5:9b"
         self.model = os.getenv("ORCHESTRATOR_MODEL") or os.getenv("MODEL") or default_orch_model
 
-        # Enabled roles (default: backend and tester)
-        self.enabled_roles = self._determine_enabled_roles()
-
-        # Run ID and directories
+        # Run ID, resume snapshot restoration, and directories
         self.resume_run_id = resume_run_id
         self._initial_base_commit = ""
+        manifest_snapshot: dict[str, Any] = {}
         if resume_run_id:
             self.run_id = resume_run_id
             self.run_dir = self.swarm_dir / "runs" / self.run_id
@@ -179,6 +184,7 @@ class DevOrchestrator:
             if manifest_file.exists():
                 try:
                     m_data = json.loads(manifest_file.read_text(encoding="utf-8"))
+                    manifest_snapshot = m_data.get("config_snapshot") or {}
                     if not self.goal:
                         self.goal = m_data.get("goal", "")
                     if "target_repo" in m_data and (not repo_path or str(repo_path) == "." or Path(repo_path).resolve() == Path(".").resolve()):
@@ -187,12 +193,22 @@ class DevOrchestrator:
                         self.model = m_data["model"]
                     if m_data.get("target_commit") and m_data["target_commit"] != "unknown":
                         self._initial_base_commit = m_data["target_commit"]
+                    if not os.getenv("MAX_FILES_PER_TASK") and "max_files_per_task" in manifest_snapshot:
+                        self.max_files_per_task = int(manifest_snapshot["max_files_per_task"])
+                    if not os.getenv("UNLOAD_MODEL_EVERY_N_TASKS") and "unload_every_n_tasks" in manifest_snapshot:
+                        self.unload_every_n_tasks = int(manifest_snapshot["unload_every_n_tasks"])
                 except Exception:
                     pass
         else:
             ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             self.run_id = f"run_{ts}"
             self.run_dir = self.swarm_dir / "runs" / self.run_id
+
+        # Enabled roles (restore manifest snapshot on resume unless explicitly overridden)
+        if resume_run_id and self.roles is None and not os.getenv("ROLES") and manifest_snapshot.get("enabled_roles"):
+            self.enabled_roles = set(str(r) for r in manifest_snapshot["enabled_roles"] if str(r).strip())
+        else:
+            self.enabled_roles = self._determine_enabled_roles()
 
         self.run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -209,7 +225,7 @@ class DevOrchestrator:
         )
         self.event_log = EventLog(run_dir=self.run_dir, run_id=self.run_id)
         self.artifacts = ArtifactStore(run_dir=self.run_dir)
-        self.memory = ProjectMemory(memory_file=self.swarm_dir / "memory.jsonl")
+        self.memory = ProjectMemory(memory_file=self.swarm_dir / "memory.jsonl", repo_path=self.repo_path)
         self.task_queue = TaskQueue(db_path=self.run_dir / "tasks.db")
         self.worktrees = WorktreeManager(repo_path=self.repo_path, run_id=self.run_id, swarm_dir=self.swarm_dir)
         self.kill_switch = KillSwitch(stop_file=self.swarm_dir / "STOP")
@@ -235,13 +251,24 @@ class DevOrchestrator:
             offline=self.offline,
             cloud_sees_code=self.cloud_sees_code,
             log_payloads=self.log_payloads,
+            confirmation_callback=(
+                (lambda prov, mod, role, cls: str(self.question_prompter(f"Allow cloud calls to {prov} ({mod}) for role '{role}' classes={cls}? [y/N]: ")).strip().lower() in ("y", "yes"))
+                if (self.interactive and self.question_prompter)
+                else None
+            ),
         )
 
-        providers_cfg = Path("config/providers.yaml")
+        providers_cfg = resolve_config_path("config/providers.yaml", repo_path=self.repo_path)
         if not providers_cfg.exists() and (self.swarm_dir.parent / "config/providers.yaml").exists():
             providers_cfg = self.swarm_dir.parent / "config/providers.yaml"
 
         is_mock = self.mock_mode or (hasattr(self.client, "__class__") and self.client.__class__.__name__ == "MockLLM")
+        self.cloud_gateway = CloudGateway(
+            outbound_filter=self.outbound_filter,
+            budget_tracker=self.cloud_budget,
+            run_id=self.run_id,
+            mock_mode=is_mock,
+        )
         self.provider_registry = ProviderRegistry(
             providers_config_path=providers_cfg,
             mock_mode=is_mock,
@@ -294,7 +321,7 @@ class DevOrchestrator:
             )
 
     def _load_yaml(self, path: str | Path) -> dict[str, Any]:
-        p = Path(path)
+        p = resolve_config_path(path, repo_path=self.repo_path)
         if not p.exists():
             return {}
         try:
@@ -384,6 +411,8 @@ class DevOrchestrator:
 
         qa_test_paths: list[str] = []
         qa_json = self.run_dir / "artifacts" / "qa_suite.json"
+        if not qa_json.exists():
+            qa_json = self.run_dir / "artifacts" / "qa_tests.json"
         if qa_json.exists():
             try:
                 qdata = json.loads(qa_json.read_text(encoding="utf-8"))
@@ -435,12 +464,16 @@ class DevOrchestrator:
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
             ]
-            p_resp = await self.client.chat(
+            p_resp = await self.cloud_gateway.chat(
+                provider=self.client,
                 model=self.model,
                 messages=chat_messages,
+                role="orchestrator",
+                content_classes=["goal", "spec", "architecture", "repo_map", "user_answers"],
+                run_id=self.run_id,
                 response_format=schema,
                 temperature=0.1,
-                max_tokens=self.num_predict,
+                max_tokens=max(self.num_predict, 4096),
             )
             resp = OllamaChatResponse(
                 model=self.model,
@@ -474,6 +507,7 @@ class DevOrchestrator:
                 enabled_roles=self.enabled_roles,
                 max_files_per_task=self.max_files_per_task,
                 max_run_minutes=self.max_run_minutes,
+                contract_paths=[c for c in contract_paths if not c.startswith("tests/")],
             )
             self._save_plan(plan)
             return plan
@@ -490,9 +524,13 @@ class DevOrchestrator:
                     ChatMessage(role="assistant", content=resp.content),
                     ChatMessage(role="user", content=repair_prompt),
                 ]
-                p_retry = await self.client.chat(
+                p_retry = await self.cloud_gateway.chat(
+                    provider=self.client,
                     model=self.model,
                     messages=retry_messages,
+                    role="orchestrator",
+                    content_classes=["goal", "spec", "architecture", "repo_map", "user_answers"],
+                    run_id=self.run_id,
                     response_format=schema,
                     temperature=0.0,
                     max_tokens=self.num_predict,
@@ -530,6 +568,7 @@ class DevOrchestrator:
                     enabled_roles=self.enabled_roles,
                     max_files_per_task=self.max_files_per_task,
                     max_run_minutes=self.max_run_minutes,
+                    contract_paths=[c for c in contract_paths if not c.startswith("tests/")],
                 )
                 self._save_plan(plan2)
                 return plan2
@@ -604,6 +643,7 @@ class DevOrchestrator:
             auto_approve_design=self.auto_approve_design,
             waived_acs=self.waived_acs,
             research_manager=self.research_manager,
+            cloud_gateway=self.cloud_gateway,
         )
 
         repo_map = generate_repo_map(self.repo_path, max_chars=6000)
@@ -623,7 +663,7 @@ class DevOrchestrator:
                 )
                 pipeline_ctrl.check_gate_1_spec_approval()
 
-            # Stage 2: Software Architect Agent
+            # Stage 2: Software Architect Agent (do NOT write/commit repo files before Gate 2 approval)
             if "architect" in self.enabled_roles:
                 arch_prov, arch_model, _, _, _ = self.provider_registry.get_role_binding("architect")
                 print(f"\n🏛️ [Software Architect] Designing architecture and contract stubs ({arch_model} via {arch_prov.name})...")
@@ -632,9 +672,18 @@ class DevOrchestrator:
                     model=arch_model,
                     goal=self.goal,
                     repo_map=repo_map,
+                    defer_repo_writes=True,
                 )
+                design_risk = "high" if self.waived_acs else "low"
+                if getattr(pipeline_ctrl, "design", None) and getattr(pipeline_ctrl.design, "contracts", None):
+                    hr = self.gate_runner.security_scanner.check_high_risk_paths(
+                        [c.path for c in pipeline_ctrl.design.contracts]
+                    )
+                    if hr:
+                        design_risk = "high"
+                pipeline_ctrl.check_gate_2_design_approval(risk_tier=design_risk)
+                pipeline_ctrl.materialize_contracts()
                 self.worktrees.commit_integration_changes("Add architecture interface contract stubs")
-                pipeline_ctrl.check_gate_2_design_approval()
 
             # Stage 3: QA Test-First Agent
             if "qa" in self.enabled_roles:
@@ -685,7 +734,13 @@ class DevOrchestrator:
             )
             swarm_tasks.append(st)
 
-        self.task_queue.add_tasks(swarm_tasks)
+        if self.resume_run_id and self.task_queue.get_all_tasks():
+            recovered = self.task_queue.recover_after_crash()
+            if recovered > 0:
+                self.event_log.emit("crash_recovery", args={"recovered_tasks": recovered})
+            self.task_queue.resolve_dependencies()
+        else:
+            self.task_queue.add_tasks(swarm_tasks)
         if pipeline_ctrl.design:
             self.memory.record(
                 "architecture",
@@ -708,6 +763,13 @@ class DevOrchestrator:
 
     async def _run_execution_loop(self) -> int:
         """Process ready tasks concurrently (respecting write-scope isolation and pool limits)."""
+        rc = await self._drain_task_queue()
+        if rc != 0:
+            return rc
+        return await self._finalize_run()
+
+    async def _drain_task_queue(self) -> int:
+        """Execute ready tasks until the queue finishes or hits a blocked/failed stall."""
         max_parallel = max(1, self.two_pool_scheduler.local_concurrency + self.two_pool_scheduler.cloud_concurrency)
         while not self.task_queue.is_finished():
             # Check kill switch before every scheduling wave
@@ -755,7 +817,7 @@ class DevOrchestrator:
             if any(t.state == TaskState.FAILED and t.error == "Budget exceeded reservation" for t in all_t):
                 return 1
 
-        return await self._finalize_run()
+        return 0
 
     async def _execute_single_task(self, current_task: SwarmTask) -> Any:
         """Execute a single task inside its isolated worktree and run quality gates."""
@@ -790,14 +852,19 @@ class DevOrchestrator:
                 print(f"🔍 Running deterministic quality gates for [{current_task.id}]...")
 
                 test_scope = self._resolve_task_test_scope(current_task, session.worktree_path)
+                actual_changed = self.worktrees.enforce_write_scope(
+                    task_id=current_task.id,
+                    write_scope=current_task.write_scope,
+                )
+                verified_modified = sorted(set(actual_changed or list(task_res.files_modified)))
 
                 gate_res = await self.gate_runner.run_suite(
                     worktree_dir=session.worktree_path,
-                    modified_files=task_res.files_modified,
+                    modified_files=verified_modified,
                     test_scope=test_scope,
                 )
 
-                all_modified = list(task_res.files_modified)
+                all_modified = verified_modified
                 diag = extract_failure_diagnostics(gate_res) if not gate_res.passed else ""
                 self.attempt_manager.record_attempt(
                     task_id=current_task.id,
@@ -844,8 +911,11 @@ class DevOrchestrator:
                         additional_instructions=diagnostics_feedback,
                     )
 
-                    if repair_res.files_modified:
-                        all_modified = sorted(list(set(all_modified + repair_res.files_modified)))
+                    actual_changed = self.worktrees.enforce_write_scope(
+                        task_id=current_task.id,
+                        write_scope=current_task.write_scope,
+                    )
+                    all_modified = sorted(set(all_modified + actual_changed + list(repair_res.files_modified or [])))
 
                     gate_res = await self.gate_runner.run_suite(
                         worktree_dir=session.worktree_path,
@@ -889,8 +959,11 @@ class DevOrchestrator:
                             session,
                             additional_instructions=advice,
                         )
-                        if cloud_fix_res.files_modified:
-                            all_modified = sorted(list(set(all_modified + cloud_fix_res.files_modified)))
+                        actual_changed = self.worktrees.enforce_write_scope(
+                            task_id=current_task.id,
+                            write_scope=current_task.write_scope,
+                        )
+                        all_modified = sorted(set(all_modified + actual_changed + list(cloud_fix_res.files_modified or [])))
                         gate_res = await self.gate_runner.run_suite(
                             worktree_dir=session.worktree_path,
                             modified_files=all_modified,
@@ -936,7 +1009,14 @@ class DevOrchestrator:
                             else:
                                 print(f"   [{g_name}] {msg}")
                 elif gate_res.has_high_risk_changes:
-                    # High-risk path modified -> requires human approval
+                    # High-risk path modified -> commit verified work on task branch (do NOT merge yet) and pause for human approval
+                    task_commit_sha = self.worktrees.commit_changes(
+                        current_task.id,
+                        f"Gated high-risk checkpoint: {current_task.title}",
+                        write_scope=current_task.write_scope,
+                    )
+                    if task_commit_sha:
+                        self.task_queue.record_checkpoint(current_task.id, commit_sha=task_commit_sha)
                     self.task_queue.set_state(
                         current_task.id,
                         TaskState.NEEDS_HUMAN,
@@ -946,7 +1026,7 @@ class DevOrchestrator:
                         "task_needs_human",
                         task_id=current_task.id,
                         role=current_task.role,
-                        args={"high_risk_files": gate_res.high_risk_files},
+                        args={"high_risk_files": gate_res.high_risk_files, "commit_sha": task_commit_sha or ""},
                     )
                     print(f"⚠️ Task [{current_task.id}] passed gates but requires HUMAN APPROVAL (high-risk files: {', '.join(gate_res.high_risk_files)})")
                 else:
@@ -959,8 +1039,17 @@ class DevOrchestrator:
                     )
                     # Commit and merge under lock so parallel tasks never race on integration branch
                     async with self._merge_lock:
-                        self.worktrees.commit_changes(current_task.id, f"Completed: {current_task.title}")
-                        self.worktrees.merge_task_branch(current_task.id)
+                        task_commit_sha = self.worktrees.commit_changes(
+                            current_task.id,
+                            f"Completed: {current_task.title}",
+                            write_scope=current_task.write_scope,
+                        )
+                        merge_sha = self.worktrees.merge_task_branch(current_task.id)
+                    self.task_queue.record_checkpoint(
+                        current_task.id,
+                        commit_sha=task_commit_sha or "",
+                        merge_sha=merge_sha or "",
+                    )
 
                     self.task_queue.set_state(
                         current_task.id,
@@ -1005,11 +1094,45 @@ class DevOrchestrator:
 
         if has_failures:
             print(f"\n❌ Swarm execution finished with failed tasks.")
+            base_sha = self.worktrees.base_commit or resolve_git_sha(self.repo_path, "main")
+            cand_sha = resolve_git_sha(self.repo_path, self.worktrees.integration_branch)
+            evaluate_run_readiness(
+                run_id=self.run_id,
+                run_dir=self.run_dir,
+                repo_path=self.repo_path,
+                base_sha=base_sha,
+                candidate_sha=cand_sha,
+                integration_branch=self.worktrees.integration_branch,
+                gates_passed=False,
+                gate_summary="Execution did not complete all tasks",
+                high_risk_files=[],
+                review_verdict="",
+                reviewer_confidence=0.0,
+                traceability_ready=False,
+                waived_acs=self.waived_acs,
+            ).save(self.run_dir)
             self.event_log.emit("run_completed_with_failures", args={"integration_branch": self.worktrees.integration_branch})
             return 1
 
         if has_needs_human:
             print(f"\n⚠️ Swarm execution finished with tasks awaiting human approval.")
+            base_sha = self.worktrees.base_commit or resolve_git_sha(self.repo_path, "main")
+            cand_sha = resolve_git_sha(self.repo_path, self.worktrees.integration_branch)
+            evaluate_run_readiness(
+                run_id=self.run_id,
+                run_dir=self.run_dir,
+                repo_path=self.repo_path,
+                base_sha=base_sha,
+                candidate_sha=cand_sha,
+                integration_branch=self.worktrees.integration_branch,
+                gates_passed=False,
+                gate_summary="Tasks paused in needs_human state",
+                high_risk_files=[],
+                review_verdict="NEEDS_HUMAN",
+                reviewer_confidence=0.0,
+                traceability_ready=False,
+                waived_acs=self.waived_acs,
+            ).save(self.run_dir)
             self.event_log.emit("run_needs_human", args={"integration_branch": self.worktrees.integration_branch})
             return 1
 
@@ -1032,6 +1155,8 @@ class DevOrchestrator:
             reviewer_model=rev_model if use_cloud_reviewer else self.model,
             default_model=self.model,
             num_ctx=self.num_ctx,
+            cloud_gateway=self.cloud_gateway,
+            run_id=self.run_id,
         )
 
         spec_path = self.run_dir / "artifacts" / "spec.md"
@@ -1100,8 +1225,22 @@ class DevOrchestrator:
             )
             self.task_queue.add_tasks([remediation_task])
             fix_res = await self._execute_single_task(remediation_task)
-            if not getattr(fix_res, "success", False):
-                break
+            if not self.task_queue.is_finished():
+                # _try_auto_replan may split a failed remediation task into subtasks; drain them before re-reviewing.
+                drain_rc = await self._drain_task_queue()
+                if drain_rc != 0:
+                    break
+            elif not getattr(fix_res, "success", False):
+                latest_rem = next(
+                    (t for t in self.task_queue.get_all_tasks() if t.id == remediation_task.id),
+                    None,
+                )
+                if latest_rem is None or latest_rem.state in (
+                    TaskState.FAILED,
+                    TaskState.BLOCKED,
+                    TaskState.NEEDS_HUMAN,
+                ):
+                    break
 
             all_tasks = self.task_queue.get_all_tasks()
             task_summaries = [t.to_dict() for t in all_tasks]
@@ -1163,13 +1302,14 @@ class DevOrchestrator:
         # Update TraceabilityMatrix from cumulative test execution
         trace_md = ""
         unresolved_issues: list[str] = []
+        traceability_ready = True
         if hasattr(self, "traceability") and self.traceability:
             test_gate = cum_gate_res.results.get("test")
             test_out = (test_gate.stdout + "\n" + test_gate.stderr) if test_gate else ""
             test_rc = test_gate.exit_code if test_gate else (0 if cum_gate_res.passed else 1)
             self.traceability.update_test_results(test_out, test_rc)
-            ready, unresolved_issues = self.traceability.is_review_ready()
-            if not ready and unresolved_issues:
+            traceability_ready, unresolved_issues = self.traceability.is_review_ready()
+            if not traceability_ready and unresolved_issues:
                 self.event_log.emit("traceability_incomplete", args={"unresolved": unresolved_issues})
             trace_md = self.traceability.render_matrix_markdown()
 
@@ -1184,6 +1324,27 @@ class DevOrchestrator:
                 {"title": v.title, "url": v.url, "status": v.status}
                 for v in verifications
             ]
+
+        base_sha = self.worktrees.base_commit or resolve_git_sha(self.repo_path, "main")
+        candidate_sha = resolve_git_sha(self.repo_path, self.worktrees.integration_branch)
+        readiness = evaluate_run_readiness(
+            run_id=self.run_id,
+            run_dir=self.run_dir,
+            repo_path=self.repo_path,
+            base_sha=base_sha,
+            candidate_sha=candidate_sha,
+            integration_branch=self.worktrees.integration_branch,
+            gates_passed=cum_gate_res.passed,
+            gate_summary=cum_gate_res.summary,
+            high_risk_files=cum_gate_res.high_risk_files,
+            review_verdict=review_report.verdict,
+            reviewer_confidence=review_report.confidence_score,
+            traceability_ready=traceability_ready,
+            unresolved_issues=unresolved_issues,
+            waived_acs=self.waived_acs,
+            expected_policy_version=compute_policy_version(),
+        )
+        readiness.save(self.run_dir)
 
         pr_file = PRGenerator.generate(
             run_id=self.run_id,
@@ -1201,21 +1362,33 @@ class DevOrchestrator:
             sources_cited=sources_cited or None,
             cloud_accounting=cloud_accounting,
             unresolved_issues=unresolved_issues or None,
+            readiness_record=readiness,
         )
 
-        print(f"\n🎉 All swarm tasks processed! Integration branch: {self.worktrees.integration_branch}")
+        print(f"\n📋 Run finalized: Integration branch {self.worktrees.integration_branch} ({candidate_sha[:12] if candidate_sha else 'unknown'})")
         print(f"✨ Pull Request generated: {pr_file}")
+        print(f"   Readiness State : {readiness.state} (Risk Tier: {readiness.risk_tier})")
         print(f"   Reviewer Verdict: {review_report.verdict} (Confidence: {review_report.confidence_score * 100:.0f}%)")
-        print(f"\n👉 To approve and merge into main:")
-        print(f"   python main.py approve --run-id {self.run_id}")
+        if readiness.blockers:
+            for blk in readiness.blockers:
+                print(f"   ⛔ Blocker: {blk}")
+
         self.event_log.emit(
             "run_complete",
             args={
                 "integration_branch": self.worktrees.integration_branch,
+                "candidate_sha": candidate_sha,
+                "base_sha": base_sha,
+                "readiness_state": readiness.state,
                 "pr_path": str(pr_file),
                 "reviewer_verdict": review_report.verdict,
             },
         )
+        if readiness.state == "blocked":
+            print(f"\n⛔ Merge BLOCKED until blockers are resolved.")
+            return 1
+        print(f"\n👉 To approve and merge into main:")
+        print(f"   python main.py approve --run-id {self.run_id}" + (" --accept-risk" if readiness.state == "verified" else ""))
         return 0
 
     async def _execute_task_work(
@@ -1283,26 +1456,17 @@ class DevOrchestrator:
             event_log=self.event_log,
             model=task_model,
             num_ctx=self.num_ctx,
-            num_predict=self.num_predict,
+            num_predict=max(self.num_predict, getattr(role_spec, "max_tokens", 0) or self.num_predict),
             max_files=self.max_files_per_task,
             throughput_guard=self.throughput_guard,
             research_manager=self.research_manager,
+            cloud_gateway=self.cloud_gateway,
         )
 
-        # Record role token and cloud cost telemetry
+        # Record role token telemetry (cloud spend already committed by CloudGateway)
         totals = self._role_token_totals.setdefault(task.role, {"input_tokens": 0, "output_tokens": 0})
         totals["input_tokens"] += res.total_input_tokens
         totals["output_tokens"] += res.total_output_tokens
-        if isinstance(task_client, BaseProvider) and task_client.name != "ollama" and hasattr(self, "cloud_budget") and self.cloud_budget:
-            try:
-                est_cost = self.provider_registry.cost_estimator.estimate_cost(
-                    task_model,
-                    res.total_input_tokens,
-                    res.total_output_tokens,
-                )
-                self.cloud_budget.record_spend(task.role, est_cost)
-            except Exception:
-                pass
 
         return res
 
@@ -1382,12 +1546,16 @@ class DevOrchestrator:
             'Return ONLY JSON: {"subtasks": [{"title": "...", "description": "..."}, {"title": "...", "description": "..."}]}'
         )
         try:
-            resp = await self.client.chat(
+            resp = await self.cloud_gateway.chat(
+                provider=self.client,
                 model=self.model,
                 messages=[
                     ChatMessage(role="system", content="You are a technical lead splitting a failed coding task into 2 smaller subtasks. Output valid JSON only."),
                     ChatMessage(role="user", content=prompt),
                 ],
+                role="orchestrator",
+                content_classes=["goal", "gate_logs"],
+                run_id=self.run_id,
                 temperature=0.1,
                 max_tokens=1500,
             )
@@ -1452,6 +1620,40 @@ class DevOrchestrator:
             logger.debug("Auto-replan skipped for %s: %s", failed_task.id, exc)
             return False
 
+    def approve_task(self, task_id: str, actor: str = "", notes: str = "") -> str:
+        """
+        Approve a NEEDS_HUMAN task (merging its committed task branch if present and unblocking dependents).
+        """
+        task = self.task_queue.get_task(task_id)
+        if not task:
+            raise OrchestratorError(f"Task '{task_id}' not found in run '{self.run_id}'.")
+        if task.state != TaskState.NEEDS_HUMAN:
+            raise OrchestratorError(
+                f"Task '{task_id}' is in state '{task.state.value}', expected 'needs_human'."
+            )
+
+        task_branch = f"swarm-task/{self.run_id}/{task_id}"
+        rc, _, _ = self.worktrees._run_git(["rev-parse", "--verify", task_branch], check=False)
+        merge_sha = ""
+        if rc == 0:
+            self.worktrees.setup_integration_branch(allow_dirty_on_resume=True)
+            merge_sha = self.worktrees.merge_task_branch(task_id)
+            self.task_queue.record_checkpoint(task_id, merge_sha=merge_sha)
+
+        self.task_queue.set_state(
+            task_id,
+            TaskState.DONE,
+            result_summary=f"{task.result_summary} | Approved by {actor or 'operator'}: {notes or 'risk accepted'}".strip(" |"),
+        )
+        self.event_log.emit(
+            "task_approved",
+            task_id=task_id,
+            role=task.role,
+            args={"actor": actor or "operator", "notes": notes, "merge_sha": merge_sha},
+        )
+        print(f"✅ Task [{task_id}] approved by {actor or 'operator'} and merged into {self.worktrees.integration_branch}")
+        return merge_sha
+
     def get_status(self) -> dict[str, Any]:
         """Return formatted status dictionary of the current or resumed run."""
         tasks = self.task_queue.get_all_tasks()
@@ -1512,12 +1714,16 @@ class DevOrchestrator:
         )
 
         schema = QATestSuite.model_json_schema()
-        resp = await qa_provider.chat(
+        resp = await self.cloud_gateway.chat(
+            provider=qa_provider,
             model=model or "claude-3-5-haiku",
             messages=[
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
             ],
+            role="qa",
+            content_classes=["goal", "spec", "architecture", "test_files"],
+            run_id=self.run_id,
             response_format=schema,
             max_tokens=4096,
         )

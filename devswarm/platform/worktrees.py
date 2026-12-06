@@ -113,21 +113,18 @@ class WorktreeManager:
         ]
         if relevant_lines:
             status_text = "\n".join(relevant_lines)
-            if allow_dirty_on_resume:
+            rc_curr, curr_b, _ = self._run_git(["branch", "--show-current"], check=False)
+            on_integration = rc_curr == 0 and curr_b.strip() == self.integration_branch
+            if allow_dirty_on_resume and on_integration:
                 logger.info(
-                    "Resuming run with uncommitted working tree changes (%s); preserving them on integration branch.",
+                    "Resuming integration branch '%s' with uncommitted worktree changes (%s); committing checkpoint cleanly.",
+                    self.integration_branch,
                     status_text.replace("\n", ", "),
                 )
-                rc_b, _, _ = self._run_git(["rev-parse", "--verify", self.integration_branch], check=False)
-                if rc_b == 0:
-                    self._run_git(["checkout", self.integration_branch], check=False)
-                else:
-                    _, head_c, _ = self._run_git(["rev-parse", "HEAD"], check=False)
-                    self._run_git(["checkout", "-b", self.integration_branch, head_c or "HEAD"], check=False)
-                self.commit_integration_changes("Auto-commit uncommitted changes on resume")
+                self.commit_integration_changes("Checkpoint uncommitted changes on integration branch resume")
             else:
                 raise GitWorktreeError(
-                    f"Repository has uncommitted changes. Please commit or stash before starting swarm:\n{status_text}"
+                    f"Repository has uncommitted changes. Refusing silent auto-commit on non-integration branch:\n{status_text}"
                 )
 
         # 3. Get current commit (or create initial empty commit if empty repository)
@@ -164,7 +161,86 @@ class WorktreeManager:
         "*/.ruff_cache/*",
         ".DS_Store",
         "*/.DS_Store",
+        ".env",
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "*id_rsa*",
+        ".swarm",
+        ".swarm/**",
     )
+
+    @staticmethod
+    def _is_transient_path(rel_path: str) -> bool:
+        parts = Path(rel_path).parts
+        return (
+            "__pycache__" in parts
+            or ".pytest_cache" in parts
+            or ".ruff_cache" in parts
+            or Path(rel_path).name == ".DS_Store"
+            or rel_path.endswith(".pyc")
+        )
+
+    def get_changed_files(self, task_id: str | None = None, cwd: Path | None = None) -> list[str]:
+        """Return actual non-transient modified, staged, or untracked files in git worktree."""
+        target_cwd = cwd or (self.worktrees_root / task_id if task_id else self.repo_path)
+        if not target_cwd.exists():
+            return []
+        changed: list[str] = []
+        queries = (
+            ["diff", "--name-only", "HEAD"],
+            ["diff", "--cached", "--name-only"],
+            ["ls-files", "--others", "--exclude-standard"],
+        )
+        for q in queries:
+            rc, out, _ = self._run_git(q, cwd=target_cwd, check=False)
+            if rc != 0:
+                continue
+            for raw_line in out.splitlines():
+                fpath = raw_line.strip().strip('"').replace("\\", "/")
+                if not fpath or self._is_transient_path(fpath):
+                    continue
+                if fpath not in changed:
+                    changed.append(fpath)
+        return changed
+
+    def enforce_write_scope(
+        self,
+        task_id: str,
+        write_scope: list[str],
+    ) -> list[str]:
+        """
+        Inspect real git changes in task worktree and block commits that modify files outside write_scope.
+        Returns verified list of changed file paths.
+        """
+        import fnmatch
+
+        changed = self.get_changed_files(task_id=task_id)
+        if not write_scope:
+            return changed
+
+        norm_scope = [s.strip().replace("\\", "/").lstrip("./") for s in write_scope if s.strip()]
+        out_of_scope: list[str] = []
+        for fpath in changed:
+            norm_f = fpath.lstrip("./")
+            allowed = False
+            for sp in norm_scope:
+                sp_clean = sp.rstrip("/")
+                if norm_f == sp_clean or norm_f.startswith(f"{sp_clean}/"):
+                    allowed = True
+                    break
+                if "*" in sp or "?" in sp:
+                    if fnmatch.fnmatch(norm_f, sp):
+                        allowed = True
+                        break
+            if not allowed:
+                out_of_scope.append(fpath)
+
+        if out_of_scope:
+            raise GitWorktreeError(
+                f"Task '{task_id}' modified files outside write_scope ({norm_scope}): {out_of_scope}"
+            )
+        return changed
 
     def _stage_clean_changes(self, cwd: Path | None = None) -> bool:
         """Stage modifications while excluding transient cache/OS files. Returns True if anything is staged."""
@@ -217,11 +293,15 @@ class WorktreeManager:
             base_commit=base_commit,
         )
 
-    def commit_changes(self, task_id: str, message: str) -> str | None:
-        """Stage all modified files in the task worktree and create a commit."""
+    def commit_changes(self, task_id: str, message: str, write_scope: list[str] | None = None) -> str | None:
+        """Stage all modified files in the task worktree (enforcing write_scope if set) and create a commit."""
         worktree_dir = self.worktrees_root / task_id
         if not worktree_dir.exists():
             raise GitWorktreeError(f"Worktree for task {task_id} does not exist at {worktree_dir}")
+
+        # Verify actual git changes stay within write_scope (prevents out-of-scope edits via run_command)
+        if write_scope:
+            self.enforce_write_scope(task_id=task_id, write_scope=write_scope)
 
         # Check status
         _, status_out, _ = self._run_git(["status", "--porcelain"], cwd=worktree_dir)

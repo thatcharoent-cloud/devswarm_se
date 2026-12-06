@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 import yaml
 
+from devswarm.platform.config_loader import resolve_config_path
 from devswarm.providers.base import ChatMessage
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ class OutboundFilter:
         log_payloads: bool = False,
         confirmation_callback: Callable[[str, str, str, list[str]], bool] | None = None,
     ) -> None:
-        self.policy_path = Path(policy_path)
+        self.policy_path = resolve_config_path(policy_path)
         self.swarm_dir = Path(swarm_dir)
         self.offline = offline
         self.cloud_sees_code = cloud_sees_code
@@ -71,6 +72,7 @@ class OutboundFilter:
         self.hard_deny_patterns: list[str] = []
         self.allowed_classes_by_role: dict[str, list[str]] = {}
         self.redaction_regexes: list[re.Pattern[str]] = []
+        self.total_bytes_sent: int = 0
 
         self._load_policy()
 
@@ -162,9 +164,9 @@ class OutboundFilter:
         role_allowed = self.allowed_classes_by_role.get(role, [])
         if "*" not in role_allowed:
             for cls in content_classes:
-                if cls == "diffs" and not self.cloud_sees_code:
+                if cls in ("diffs", "source_code") and not self.cloud_sees_code:
                     raise SecurityPolicyViolationError(
-                        f"Role '{role}' attempted to send source diffs to cloud without --cloud-sees-code flag."
+                        f"Role '{role}' attempted to send '{cls}' to cloud without --cloud-sees-code flag."
                     )
                 if cls not in role_allowed:
                     raise SecurityPolicyViolationError(
@@ -174,6 +176,26 @@ class OutboundFilter:
         # 5. Redaction and serialization
         redacted_messages: list[ChatMessage] = []
         total_bytes = 0
+        sensitive_env_values = [
+            v
+            for k, v in os.environ.items()
+            if v
+            and len(v) >= 8
+            and (
+                k in (
+                    "ANTHROPIC_API_KEY",
+                    "OPENAI_API_KEY",
+                    "DEEPSEEK_API_KEY",
+                    "GEMINI_API_KEY",
+                    "PERPLEXITY_API_KEY",
+                    "BRAVE_SEARCH_API_KEY",
+                    "BRAVE_API_KEY",
+                    "SILICONFLOW_API_KEY",
+                    "DEVSWARM_DASHBOARD_TOKEN",
+                )
+                or k.upper().endswith(("_API_KEY", "_SECRET", "_TOKEN", "_PRIVATE_KEY"))
+            )
+        ]
 
         for msg in messages:
             content = msg.content
@@ -181,11 +203,9 @@ class OutboundFilter:
             for regex in self.redaction_regexes:
                 content = regex.sub("[REDACTED_SECRET]", content)
 
-            # Redact any env var API keys currently loaded
-            for env_key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"):
-                val = os.getenv(env_key)
-                if val and len(val) >= 8:
-                    content = content.replace(val, "[REDACTED_API_KEY]")
+            # Redact any env var secrets/API keys currently loaded
+            for val in sensitive_env_values:
+                content = content.replace(val, "[REDACTED_API_KEY]")
 
             total_bytes += len(content.encode("utf-8"))
             redacted_messages.append(
@@ -203,6 +223,8 @@ class OutboundFilter:
             raise PayloadSizeExceededError(
                 f"Outbound payload size ({total_bytes} bytes) exceeds maximum permitted limit ({self.max_payload_bytes} bytes)."
             )
+
+        self.total_bytes_sent += total_bytes
 
         # 7. Audit log
         self._write_audit_log(
@@ -255,3 +277,109 @@ class OutboundFilter:
 
         with audit_file.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
+
+
+class CloudGateway:
+    """
+    Single mandatory gateway for ALL BaseProvider.chat() calls.
+
+    Enforces OutboundFilter (offline blocking, acknowledgment, hard deny list,
+    content class allowlist, secret redaction, payload cap, audit log) and
+    pre-dispatch CloudBudgetTracker.reserve() / post-call commit() / release().
+    """
+
+    def __init__(
+        self,
+        outbound_filter: OutboundFilter,
+        budget_tracker: Any = None,
+        run_id: str = "",
+        mock_mode: bool = False,
+    ) -> None:
+        self.outbound_filter = outbound_filter
+        self.budget_tracker = budget_tracker
+        self.run_id = run_id
+        self.mock_mode = mock_mode
+
+    def _is_bypassed_provider(self, provider: Any) -> bool:
+        prov_name = str(getattr(provider, "name", "") or "").lower()
+        if prov_name == "ollama":
+            return True
+        if self.mock_mode and provider.__class__.__name__ in ("MockLLM", "MockProvider"):
+            return True
+        if prov_name == "mock":
+            return True
+        return False
+
+    async def chat(
+        self,
+        *,
+        provider: Any,
+        model: str,
+        messages: list[ChatMessage],
+        role: str,
+        content_classes: list[str],
+        file_names: list[str] | None = None,
+        run_id: str | None = None,
+        response_format: dict[str, Any] | None = None,
+        tools: list[Any] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+    ) -> Any:
+        """Validate, budget-reserve, invoke provider.chat, and commit actual spend."""
+        effective_run_id = run_id if run_id is not None else self.run_id
+        prov_name = str(getattr(provider, "name", "") or provider.__class__.__name__.lower())
+
+        if self._is_bypassed_provider(provider):
+            return await provider.chat(
+                model=model,
+                messages=messages,
+                tools=tools,
+                response_format=response_format,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
+        safe_messages = self.outbound_filter.filter_and_validate(
+            role=role,
+            provider=prov_name,
+            model=model,
+            messages=messages,
+            content_classes=content_classes,
+            file_names=file_names,
+            run_id=effective_run_id,
+        )
+
+        res_id: str | None = None
+        if self.budget_tracker is not None:
+            est_in_tokens = max(16, sum(len(m.content) for m in safe_messages) // 3)
+            est_cost = self.budget_tracker.estimate_cost(model, est_in_tokens, max_tokens=max_tokens)
+            res_id = self.budget_tracker.reserve(
+                role=role,
+                provider=prov_name,
+                model=model,
+                estimated_cost=est_cost,
+            )
+
+        try:
+            resp = await provider.chat(
+                model=model,
+                messages=safe_messages,
+                tools=tools,
+                response_format=response_format,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        except Exception:
+            if res_id and self.budget_tracker is not None:
+                self.budget_tracker.release(res_id)
+            raise
+
+        if res_id and self.budget_tracker is not None:
+            usage = getattr(resp, "usage", None)
+            in_tok = int(getattr(usage, "input_tokens", 0) or 0)
+            out_tok = int(getattr(usage, "output_tokens", 0) or 0)
+            pricing = self.budget_tracker.get_pricing(model)
+            actual_cost = pricing.calculate_cost(in_tok, out_tok)
+            self.budget_tracker.commit(res_id, actual_cost)
+
+        return resp

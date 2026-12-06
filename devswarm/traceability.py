@@ -10,6 +10,7 @@ Ensures that every Acceptance Criterion (AC-1..n) is covered by:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -89,8 +90,48 @@ class TraceabilityMatrix:
 
         return cls(records=records)
 
+    @staticmethod
+    def _classify_test_in_output(test_name: str, lines: list[str], output_text: str) -> str:
+        """
+        Inspect pytest verbose (-v) / summary (-rA) output for explicit execution evidence.
+        Qualified test names (containing '::' or '/') must match their exact node ID;
+        unrelated tests sharing only the same short function name NEVER count as a pass.
+        Returns one of: 'PASS', 'FAIL', 'SKIPPED', or 'MISSING'.
+        """
+        norm_name = test_name.strip().lstrip("./")
+        if not norm_name:
+            return "MISSING"
+
+        is_qualified = "::" in norm_name or "/" in norm_name
+        if is_qualified:
+            # Strict node ID match: left boundary is start-of-line or whitespace (optional ./),
+            # never another file path or class prefix.
+            node_pattern = re.compile(rf"(?:^|\s)(?:\./)?{re.escape(norm_name)}(?:$|[\s\[\(])")
+        else:
+            node_pattern = re.compile(rf"(?:^|[\s/::]){re.escape(norm_name)}(?:$|[\s\[\(])")
+
+        matched_lines = [ln.strip() for ln in lines if ln.strip() and node_pattern.search(ln.strip())]
+        if not matched_lines:
+            return "MISSING"
+
+        saw_pass = False
+        name_re = re.compile(re.escape(norm_name), re.IGNORECASE)
+        for ml in matched_lines:
+            # Strip the matched test node ID before scanning pytest status words so names like
+            # `test_import_errors` or `test_failed_login` never trigger false FAIL verdicts.
+            status_text = name_re.sub(" ", ml)
+            if re.search(r"\b(?:FAILED|ERROR|XPASS)\b", status_text):
+                return "FAIL"
+            if re.search(r"\b(?:SKIPPED|XFAIL)\b", status_text):
+                return "SKIPPED"
+            if re.search(r"\bPASSED\b", status_text):
+                saw_pass = True
+
+        return "PASS" if saw_pass else "MISSING"
+
     def update_test_results(self, test_output: str, exit_code: int) -> None:
-        """Update pass/fail status per AC based on test execution output."""
+        """Update pass/fail status per AC based strictly on observed test execution evidence."""
+        lines = test_output.splitlines()
         for rec in self.records.values():
             if rec.waived:
                 rec.status = "WAIVED"
@@ -100,21 +141,22 @@ class TraceabilityMatrix:
                 rec.status = "PENDING"
                 continue
 
-            # Check if all tests for this AC passed
-            all_passed = True
-            for test_name in rec.tests:
-                # In pytest output, PASSED appears next to test name
-                short_name = test_name.split("::")[-1]
-                if short_name in test_output and "FAILED" in test_output:
-                    # Check failure lines
-                    if f"FAILED {test_name}" in test_output or f"{short_name} FAILED" in test_output:
-                        all_passed = False
-                        break
+            if exit_code == 5:
+                # Exit code 5 means no tests collected at all
+                rec.status = "FAIL"
+                continue
 
-            if exit_code == 0:
+            outcomes = [self._classify_test_in_output(t, lines, test_output) for t in rec.tests]
+            if exit_code == 0 and all(o == "PASS" for o in outcomes):
                 rec.status = "PASS"
-            elif all_passed and rec.tests:
+            elif exit_code != 0 and all(o == "PASS" for o in outcomes):
+                # Even if an unrelated test failed elsewhere, confirm mapped tests actually passed
+                # Only treat as PASS if every mapped test explicitly reported PASSED and did not fail
                 rec.status = "PASS"
+            elif any(o == "FAIL" for o in outcomes):
+                rec.status = "FAIL"
+            elif any(o in ("MISSING", "SKIPPED") for o in outcomes):
+                rec.status = "FAIL"
             else:
                 rec.status = "FAIL"
 

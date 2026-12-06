@@ -1,6 +1,8 @@
 # DevSwarm
 
-DevSwarm is an autonomous multi-agent development tool. Give it a task, and instead of having a single AI try to do everything at once, DevSwarm coordinates a pipeline of specialized agents:
+DevSwarm is the software engineering swarm in `agent-swarm-se`. Its goal is to turn a product brief or feature request into working, high-quality software. For a full-stack request, that means delivering the requested feature, a usable and accessible interface, correct backend behavior, and a working flow from the browser through the API and data storage where applicable.
+
+DevSwarm coordinates specialized agents through the software development lifecycle.
 
 1. **Product Manager**: Clarifies the goal and writes a spec with numbered acceptance criteria (`AC-1..n`).
 2. **Architect**: Researches technical approaches via Perplexity Search (`SEARCH_BACKEND=perplexity`), designs the system, and writes interface contract stubs.
@@ -10,6 +12,19 @@ DevSwarm is an autonomous multi-agent development tool. Give it a task, and inst
 6. **Multi-Agent Peer Review**: Runs parallel bug finders + an independent skeptic verifier (filtering noise via `REVIEW.md`), executes a bounded remediation loop on `REQUEST_CHANGES`, and generates `PR.md` with full AC traceability.
 
 The project works with both **Cloud LLMs** (SiliconFlow, DeepSeek, OpenAI, Anthropic) and **Local LLMs** (Ollama on macOS, Linux, or Windows WSL2).
+
+## What counts as a quality result
+
+Define observable acceptance criteria before implementation. Verify each required criterion against the exact generated revision using independent tests or documented review. Apply the checks that fit the requested feature.
+
+| Area | Evidence required |
+| --- | --- |
+| Features and functionality | The requested behavior works through the product's normal entry points. Tests cover the main flow, important edge cases, and regressions. |
+| UX and UI | A browser check and visual review confirm that users can complete the task. Check layout, responsive behavior, keyboard navigation, and applicable loading, empty, success, and error states. |
+| Backend | API and integration tests verify contracts, business rules, validation, error handling, and persistence where applicable. |
+| Full-stack integration | End-to-end tests exercise the real user flow across the UI, API, and data store where applicable, including a failure and recovery path. |
+
+The implementation and source review also cover maintainability and any reliability, security, compatibility, or performance requirements defined for the feature. The quality milestone is measured on software DevSwarm generates for representative tasks. Release and operations are outside that milestone.
 
 ---
 

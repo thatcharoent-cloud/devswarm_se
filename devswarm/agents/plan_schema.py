@@ -196,6 +196,7 @@ def validate_engineering_plan(
     max_files_per_task: int = 2,
     max_subtasks: int = 10,
     max_run_minutes: float = 45.0,
+    contract_paths: list[str] | None = None,
 ) -> None:
     """Perform deterministic validation on the generated plan."""
     errors: list[str] = []
@@ -240,6 +241,26 @@ def validate_engineering_plan(
     if is_dag:
         overlap_errs = check_parallel_scope_overlap(plan.tasks)
         errors.extend(overlap_errs)
+
+    # 4. Contract coverage check when Architect produced interface contract stubs
+    if contract_paths:
+        owned_patterns = [
+            p.strip().replace("\\", "/").lstrip("./")
+            for t in plan.tasks
+            for p in t.write_scope
+            if p.strip()
+        ]
+        for cpath in contract_paths:
+            norm_c = cpath.strip().replace("\\", "/").lstrip("./")
+            if not norm_c:
+                continue
+            if not any(
+                norm_c == op or fnmatch.fnmatch(norm_c, op) or norm_c.startswith(op.rstrip("/") + "/")
+                for op in owned_patterns
+            ):
+                errors.append(
+                    f"Architect contract stub '{norm_c}' is not assigned in write_scope of any planned task."
+                )
 
     if errors:
         raise PlanValidationError(errors)

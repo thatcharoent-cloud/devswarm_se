@@ -12,15 +12,15 @@ gates:
   lint:
     enabled: true
     required: false
-    description: "Static code style and lint check"
-    command: "python -m ruff check --fix --ignore UP007,E501,BLE001,F841,B007 {files}"
+    description: "Static code style and lint check (read-only)"
+    command: "python -m ruff check --ignore UP007,E501,BLE001,F841,B007 {files}"
     timeout_s: 20.0
 
   test:
     enabled: true
     required: true
     description: "Execute pytest unit tests deterministically"
-    command: "python -m pytest -q -ra --tb=short"
+    command: "python -m pytest -v -rA --tb=short"
     timeout_s: 30.0
 
   security:

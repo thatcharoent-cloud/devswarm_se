@@ -329,8 +329,17 @@ def test_traceability_matrix(tmp_path):
     assert ready is False
     assert len(unres) == 2
 
-    # Update with passing test output
-    matrix.update_test_results("PASSED tests/test_calc.py::test_add", exit_code=0)
+    # Partial execution: AC-2 was not run, so traceability must NOT mark run ready
+    matrix.update_test_results("tests/test_calc.py::test_add PASSED", exit_code=0)
+    ready, unres = matrix.is_review_ready()
+    assert ready is False
+    assert any("AC-2" in item for item in unres)
+
+    # Full execution with both mapped tests explicitly PASSED
+    matrix.update_test_results(
+        "tests/test_calc.py::test_add PASSED\ntests/test_calc.py::test_history PASSED\n",
+        exit_code=0,
+    )
     ready, unres = matrix.is_review_ready()
     assert ready is True
 

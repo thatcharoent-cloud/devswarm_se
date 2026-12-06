@@ -450,6 +450,7 @@ async def test_orchestrator_qa_post_pass(tmp_path: Path) -> None:
         sandbox=mock_sb,
         swarm_dir=swarm_dir,
     )
+    orch.outbound_filter.record_acknowledgment("anthropic", "claude-3-5-haiku")
 
     res_suite = await orch.run_qa_post_pass(qa_provider=mock_prov, model="claude-3-5-haiku")
     assert res_suite is not None

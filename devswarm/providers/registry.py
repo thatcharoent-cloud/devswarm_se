@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from devswarm.platform.config_loader import resolve_config_path
 from devswarm.providers.anthropic_adapter import AnthropicAdapter
 from devswarm.providers.base import BaseProvider, ModelPricing
 from devswarm.providers.mock_provider import MockProvider
@@ -36,8 +37,8 @@ class ProviderRegistry:
         offline: bool = False,
         mock_mode: bool = False,
     ) -> None:
-        self.providers_config_path = Path(providers_config_path)
-        self.roles_config_path = Path(roles_config_path)
+        self.providers_config_path = resolve_config_path(providers_config_path)
+        self.roles_config_path = resolve_config_path(roles_config_path)
         self.offline = offline
         self.mock_mode = mock_mode
 

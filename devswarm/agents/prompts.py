@@ -69,11 +69,11 @@ INFORMATION SOURCES & ANTI-HALLUCINATION RULES:
     }
   ],
   "ac_mapping": {
-    "AC-1": ["test_func_1"],
-    "AC-2": ["test_func_2"]
+    "AC-1": ["tests/test_calculator.py::test_func_1"],
+    "AC-2": ["tests/test_calculator.py::test_func_2"]
   }
 }
-3. Map each test function to its corresponding AC ID (e.g. AC-1) and import directly from existing contract stub paths.
+3. Map each test to its corresponding AC ID (e.g. AC-1) using full pytest node IDs (`<test_file_path>::<test_func>`) and import directly from existing contract stub paths.
 4. Tests must be valid, deterministic Python/pytest code (1-2 concise assertions per test; no arbitrary sleeps or external network calls).
 5. Properly escape newlines (`\\n`) and double quotes (`\\"`) inside JSON `content` strings."""
 

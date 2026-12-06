@@ -20,6 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from devswarm.platform.events import EventLog
+from devswarm.platform.readiness import (
+    ReadinessRecord,
+    default_operator_actor,
+    evaluate_run_readiness,
+    resolve_git_sha,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,13 +55,76 @@ class ApprovalManager:
         dirs = sorted([d.name for d in runs_dir.iterdir() if d.is_dir()])
         return dirs[-1] if dirs else None
 
+    def _resolve_repo_dir(self, manifest: dict[str, Any]) -> Path:
+        target_repo_from_manifest = manifest.get("target_repo")
+        if self.repo_path and self.repo_path != Path(".").resolve():
+            return self.repo_path
+        if target_repo_from_manifest and Path(target_repo_from_manifest).exists():
+            return Path(target_repo_from_manifest).resolve()
+        return self.repo_path or Path(".").resolve()
+
+    def inspect_readiness(
+        self,
+        run_id: str | None = None,
+        default_branch: str = "main",
+        risk_decision: str = "",
+        actor: str = "",
+    ) -> ReadinessRecord:
+        """Inspect and dynamically re-verify exact-revision readiness for run_id."""
+        target_id = run_id or self.get_latest_run_id()
+        if not target_id:
+            raise ApprovalError("No swarm runs found.")
+
+        run_dir = self.swarm_dir / "runs" / target_id
+        if not run_dir.exists():
+            raise ApprovalError(f"Run directory not found: {run_dir}")
+
+        manifest_path = run_dir / "manifest.json"
+        if not manifest_path.exists():
+            raise ApprovalError(f"Manifest not found for run {target_id}")
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        repo_dir = self._resolve_repo_dir(manifest)
+        recorded = ReadinessRecord.load(run_dir)
+        if recorded is None:
+            raise ApprovalError(
+                f"Run '{target_id}' has no verification record (READINESS.json). "
+                "Complete verification and quality gates before approval."
+            )
+
+        effective_risk = risk_decision or (recorded.risk_decision if recorded.risk_decision == "accepted" else "")
+        return evaluate_run_readiness(
+            run_id=target_id,
+            run_dir=run_dir,
+            repo_path=repo_dir,
+            base_sha=recorded.base_sha,
+            candidate_sha=recorded.candidate_sha,
+            integration_branch=recorded.integration_branch or f"swarm/{target_id}",
+            default_branch=default_branch or recorded.default_branch or "main",
+            gates_passed=recorded.gates_passed,
+            gate_summary=recorded.gate_summary,
+            high_risk_files=recorded.high_risk_files,
+            review_verdict=recorded.review_verdict,
+            reviewer_confidence=recorded.reviewer_confidence,
+            traceability_ready=recorded.traceability_ready,
+            unresolved_issues=recorded.unresolved_issues,
+            waived_acs=recorded.waived_acs,
+            expected_policy_version=recorded.policy_version,
+            expected_artifact_hashes=recorded.artifact_hashes,
+            risk_decision=effective_risk,
+            actor=actor,
+        )
+
     def approve_run(
         self,
         run_id: str | None = None,
         default_branch: str = "main",
         force: bool = False,
+        actor: str = "",
+        risk_decision: str = "",
+        source: str = "cli",
     ) -> bool:
-        """Approve run and merge integration branch into default branch."""
+        """Verify exact revision readiness, approve run, and merge integration branch into default branch."""
         target_id = run_id or self.get_latest_run_id()
         if not target_id:
             raise ApprovalError("No swarm runs found to approve.")
@@ -69,15 +138,23 @@ class ApprovalManager:
             raise ApprovalError(f"Manifest not found for run {target_id}")
 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        target_repo_from_manifest = manifest.get("target_repo")
-        if self.repo_path and self.repo_path != Path(".").resolve():
-            repo_dir = self.repo_path
-        elif target_repo_from_manifest and Path(target_repo_from_manifest).exists():
-            repo_dir = Path(target_repo_from_manifest).resolve()
-        else:
-            repo_dir = self.repo_path or Path(".").resolve()
+        repo_dir = self._resolve_repo_dir(manifest)
         goal = manifest.get("goal", "Engineering feature")
         integration_branch = f"swarm/{target_id}"
+        actor_name = actor.strip() or default_operator_actor()
+
+        # Shared readiness gate check before touching git branches
+        readiness = self.inspect_readiness(
+            run_id=target_id,
+            default_branch=default_branch,
+            risk_decision=risk_decision,
+            actor=actor_name,
+        )
+        if readiness.state != "merge-ready":
+            reasons = "\n - ".join(readiness.blockers or [f"Run state is '{readiness.state}', not 'merge-ready'."])
+            raise ApprovalError(
+                f"Cannot approve/merge run '{target_id}' (readiness state: {readiness.state}):\n - {reasons}"
+            )
 
         event_log = EventLog(run_dir=run_dir, run_id=target_id)
 
@@ -150,10 +227,18 @@ class ApprovalManager:
             git_cmd(["merge", "--abort"])
             raise ApprovalError(f"Merge conflict while merging '{integration_branch}' into '{default_branch}': {merge_res.stderr}")
 
-        # 4. Record approval audit event and marker
+        # 4. Record approval audit event, merge commit SHA, and updated readiness
+        merge_sha = resolve_git_sha(repo_dir, default_branch)
         event_log.emit(
             "run_approved_and_merged",
             args={
+                "actor": actor_name,
+                "source": source,
+                "risk_decision": readiness.risk_decision,
+                "policy_version": readiness.policy_version,
+                "base_sha": readiness.base_sha,
+                "candidate_sha": readiness.candidate_sha,
+                "merge_sha": merge_sha,
                 "target_branch": default_branch,
                 "integration_branch": integration_branch,
                 "commit_message": merge_msg,
@@ -164,14 +249,26 @@ class ApprovalManager:
         approval_file.write_text(
             json.dumps({
                 "approved_at": datetime.now(timezone.utc).isoformat(),
+                "run_id": target_id,
+                "actor": actor_name,
+                "source": source,
+                "risk_tier": readiness.risk_tier,
+                "risk_decision": readiness.risk_decision,
+                "policy_version": readiness.policy_version,
+                "base_sha": readiness.base_sha,
+                "candidate_sha": readiness.candidate_sha,
+                "merge_sha": merge_sha,
+                "artifact_hashes": readiness.artifact_hashes,
                 "default_branch": default_branch,
                 "integration_branch": integration_branch,
-                "run_id": target_id,
             }, indent=2),
             encoding="utf-8",
         )
+        readiness.actor = actor_name
+        readiness.save(run_dir)
 
         print(f"\n🎉 Successfully approved and merged [{integration_branch}] into '{default_branch}'!")
+        print(f"   Candidate SHA: {readiness.candidate_sha[:12]} | Base SHA: {readiness.base_sha[:12]} | Actor: {actor_name}")
         print(f"   Commit message: {merge_msg}")
         return True
 
@@ -179,6 +276,7 @@ class ApprovalManager:
         self,
         run_id: str | None = None,
         reason: str = "Operator rejected pull request",
+        actor: str = "",
     ) -> bool:
         """Reject run and document rejection reasons."""
         target_id = run_id or self.get_latest_run_id()
@@ -189,20 +287,30 @@ class ApprovalManager:
         if not run_dir.exists():
             raise ApprovalError(f"Run directory not found: {run_dir}")
 
+        actor_name = actor.strip() or default_operator_actor()
         event_log = EventLog(run_dir=run_dir, run_id=target_id)
-        event_log.emit("run_rejected", args={"reason": reason})
+        event_log.emit("run_rejected", args={"reason": reason, "actor": actor_name})
 
         rejection_file = run_dir / "REJECTED"
         rejection_file.write_text(
             json.dumps({
                 "rejected_at": datetime.now(timezone.utc).isoformat(),
                 "reason": reason,
+                "actor": actor_name,
                 "run_id": target_id,
             }, indent=2),
             encoding="utf-8",
         )
+        recorded = ReadinessRecord.load(run_dir)
+        if recorded is not None:
+            recorded.state = "blocked"
+            recorded.risk_decision = "rejected"
+            recorded.actor = actor_name
+            if f"Run rejected: {reason}" not in recorded.blockers:
+                recorded.blockers.insert(0, f"Run rejected: {reason}")
+            recorded.save(run_dir)
 
-        print(f"\n🛑 Run [{target_id}] rejected.")
+        print(f"\n🛑 Run [{target_id}] rejected by {actor_name}.")
         print(f"   Reason: {reason}")
         print(f"   Integration branch 'swarm/{target_id}' remains preserved for manual inspection.")
         return True

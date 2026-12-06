@@ -304,8 +304,10 @@ class CloudBudgetTracker:
     @classmethod
     def from_config(cls, providers_config_path: str = "config/providers.yaml", roles_config_path: str = "config/roles.yaml") -> CloudBudgetTracker:
         """Instantiate tracker populated from YAML configurations."""
+        from devswarm.platform.config_loader import resolve_config_path
+
         prices: dict[str, ModelPricing] = {}
-        prov_file = os.path.expanduser(providers_config_path)
+        prov_file = str(resolve_config_path(os.path.expanduser(providers_config_path)))
         if os.path.exists(prov_file):
             try:
                 with open(prov_file, "r", encoding="utf-8") as f:
@@ -320,7 +322,7 @@ class CloudBudgetTracker:
                 logger.warning("Failed loading pricing from %s: %s", providers_config_path, exc)
 
         role_budgets: dict[str, float] = {}
-        role_file = os.path.expanduser(roles_config_path)
+        role_file = str(resolve_config_path(os.path.expanduser(roles_config_path)))
         if os.path.exists(role_file):
             try:
                 with open(role_file, "r", encoding="utf-8") as f:

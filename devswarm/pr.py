@@ -45,6 +45,7 @@ class PRGenerator:
         sources_cited: list[dict[str, str]] | None = None,
         cloud_accounting: dict[str, Any] | None = None,
         unresolved_issues: list[str] | None = None,
+        readiness_record: Any = None,
     ) -> Path:
         """Create and write comprehensive hybrid PR.md artifact."""
         out_path = Path(output_dir) / "PR.md"
@@ -105,7 +106,39 @@ class PRGenerator:
                 + "\n> **Human approval is mandatory before merge.**\n"
             )
 
-        status_badge = "READY FOR MERGE" if (review_report.verdict == "APPROVE" and not gate_result.has_high_risk_changes) else "NEEDS HUMAN APPROVAL"
+        if readiness_record is not None:
+            r_state = getattr(readiness_record, "state", "blocked")
+            if r_state == "merge-ready":
+                status_badge = "READY FOR MERGE"
+            elif r_state == "verified":
+                status_badge = "NEEDS HUMAN APPROVAL"
+            else:
+                status_badge = "BLOCKED"
+        elif not gate_result.passed or unresolved_issues or review_report.verdict == "REQUEST_CHANGES":
+            status_badge = "BLOCKED"
+        elif review_report.verdict == "APPROVE" and not gate_result.has_high_risk_changes:
+            status_badge = "READY FOR MERGE"
+        else:
+            status_badge = "NEEDS HUMAN APPROVAL"
+
+        readiness_meta = ""
+        if readiness_record is not None:
+            c_sha = getattr(readiness_record, "candidate_sha", "")
+            b_sha = getattr(readiness_record, "base_sha", "")
+            pol_v = getattr(readiness_record, "policy_version", "")
+            r_tier = getattr(readiness_record, "risk_tier", "low")
+            blockers_list = getattr(readiness_record, "blockers", []) or []
+            blockers_block = (
+                "\n**Readiness Blockers:**\n" + "\n".join(f"- ⛔ {b}" for b in blockers_list) + "\n"
+                if blockers_list else ""
+            )
+            readiness_meta = (
+                f"**Readiness State:** `{readiness_record.state}` | **Risk Tier:** `{r_tier}`  \n"
+                f"**Candidate SHA:** `{c_sha[:12] if c_sha else 'unknown'}` | "
+                f"**Base SHA:** `{b_sha[:12] if b_sha else 'unknown'}` | "
+                f"**Policy Version:** `{pol_v or 'unknown'}`\n"
+                + blockers_block
+            )
 
         # Format Traceability Matrix section
         trace_section = ""
@@ -135,8 +168,8 @@ class PRGenerator:
         if sources_cited:
             s_rows = []
             for s in sources_cited:
-                st = s.get("status", "VERIFIED")
-                icon = "✅ `[VERIFIED]`" if "VERIFIED" in st else "⚠️ `[UNVERIFIED]`"
+                st = s.get("status", "UNVERIFIED")
+                icon = "✅ `[VERIFIED]`" if st == "VERIFIED" else "⚠️ `[UNVERIFIED]`"
                 s_rows.append(f"| {s.get('title', 'Doc')} | `{s.get('url', '')}` | {icon} |")
             sources_section = (
                 "\n---\n\n## 6. Research Sources & Citations\n"
@@ -200,7 +233,7 @@ class PRGenerator:
 **Run ID:** `{run_id}`  
 **Integration Branch:** `{integration_branch}`  
 **Base Commit:** `{base_commit[:8] if len(base_commit) >= 8 else base_commit}`
-{high_risk_notice}
+{readiness_meta}{high_risk_notice}
 ---
 
 ## 1. Executive Summary

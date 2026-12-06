@@ -34,6 +34,14 @@ from devswarm.agents.qa_schema import (
     QAVacuousTestsError,
 )
 from devswarm.platform.events import EventLog
+from devswarm.platform.readiness import (
+    check_approval_marker,
+    compute_design_hashes,
+    compute_policy_version,
+    compute_spec_hashes,
+    default_operator_actor,
+    resolve_git_sha,
+)
 from devswarm.platform.sandbox import BaseSandbox
 from devswarm.providers.base import BaseProvider, ChatMessage
 from devswarm.traceability import TraceabilityMatrix
@@ -58,6 +66,7 @@ class PipelineController:
         auto_approve_design: bool = False,
         waived_acs: list[str] | None = None,
         research_manager: Any = None,
+        cloud_gateway: Any = None,
     ) -> None:
         self.run_id = run_id
         self.repo_path = Path(repo_path).resolve()
@@ -69,11 +78,43 @@ class PipelineController:
         self.auto_approve_design = auto_approve_design
         self.waived_acs = waived_acs or []
         self.research_manager = research_manager
+        self.cloud_gateway = cloud_gateway
 
         self.spec: PMSpecification | None = None
         self.design: ArchitectureDesign | None = None
         self.test_suite: QATestSuite | None = None
         self.traceability: TraceabilityMatrix | None = None
+        self._qa_written_files: set[str] = set()
+
+    async def _call_provider(
+        self,
+        *,
+        provider: BaseProvider,
+        model: str,
+        messages: list[ChatMessage],
+        role: str,
+        content_classes: list[str],
+        response_format: dict[str, Any] | None = None,
+        max_tokens: int = 8192,
+    ) -> Any:
+        """Route provider calls through CloudGateway when attached."""
+        if self.cloud_gateway is not None:
+            return await self.cloud_gateway.chat(
+                provider=provider,
+                model=model,
+                messages=messages,
+                role=role,
+                content_classes=content_classes,
+                run_id=self.run_id,
+                response_format=response_format,
+                max_tokens=max_tokens,
+            )
+        return await provider.chat(
+            model=model,
+            messages=messages,
+            response_format=response_format,
+            max_tokens=max_tokens,
+        )
 
     # Gate file paths
     @property
@@ -128,12 +169,15 @@ class PipelineController:
         schema = PMSpecification.model_json_schema()
 
         # Call provider with JSON schema
-        resp = await provider.chat(
+        resp = await self._call_provider(
+            provider=provider,
             model=model,
             messages=[
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
             ],
+            role="pm",
+            content_classes=["goal", "repo_map", "user_answers"],
             response_format=schema,
             max_tokens=8192,
         )
@@ -145,7 +189,8 @@ class PipelineController:
         except Exception as exc:
             logger.warning("PM schema validation failed: %s. Attempting repair...", exc)
             repair_prompt = f"The previous output had schema validation errors:\n{exc}\n\nOutput strictly valid PMSpecification JSON."
-            repair_resp = await provider.chat(
+            repair_resp = await self._call_provider(
+                provider=provider,
                 model=model,
                 messages=[
                     ChatMessage(role="system", content=system_prompt),
@@ -153,6 +198,8 @@ class PipelineController:
                     ChatMessage(role="assistant", content=resp.content),
                     ChatMessage(role="user", content=repair_prompt),
                 ],
+                role="pm",
+                content_classes=["goal", "repo_map", "user_answers", "spec"],
                 response_format=schema,
                 max_tokens=8192,
             )
@@ -174,27 +221,48 @@ class PipelineController:
         return self.spec
 
     def check_gate_1_spec_approval(self) -> bool:
-        """Verify HUMAN GATE 1 (approve-spec)."""
-        if self.spec_approved_file.exists():
+        """Verify HUMAN GATE 1 (approve-spec) with hash binding to current spec artifacts."""
+        spec_hashes = compute_spec_hashes(self.artifacts_dir)
+        ok, err, _ = check_approval_marker(self.spec_approved_file, spec_hashes)
+        if ok:
             return True
 
-        self.event_log.emit("gate_1_spec_paused", args={"run_id": self.run_id})
+        self.event_log.emit("gate_1_spec_paused", args={"run_id": self.run_id, "reason": err})
         raise GatePausedException(
-            f"\n⏸️  PAUSED AT GATE 1: Spec Approval Required\n"
+            f"\n⏸️  PAUSED AT GATE 1: Spec Approval Required ({err})\n"
             f"   Review the specification at: {self.artifacts_dir / 'spec.md'}\n"
             f"   To approve: python main.py approve-spec {self.run_id}\n"
         )
 
-    def approve_spec(self, notes: str = "Human approved specification") -> None:
-        """Record human approval for Gate 1."""
+    def approve_spec(
+        self,
+        notes: str = "Human approved specification",
+        actor: str = "",
+        risk_decision: str = "accepted",
+        policy_version: str = "",
+        base_sha: str = "",
+    ) -> None:
+        """Record human approval for Gate 1 bound to current spec artifact hashes."""
+        actor_name = actor.strip() or default_operator_actor()
+        pol = policy_version or compute_policy_version()
+        base = base_sha or resolve_git_sha(self.repo_path, "HEAD")
+        spec_hashes = compute_spec_hashes(self.artifacts_dir)
         data = {
             "approved_at": datetime.now(timezone.utc).isoformat(),
             "run_id": self.run_id,
+            "actor": actor_name,
+            "risk_decision": risk_decision,
+            "policy_version": pol,
+            "base_sha": base,
+            "artifact_hashes": spec_hashes,
             "notes": notes,
         }
         self.spec_approved_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        self.event_log.emit("gate_1_spec_approved", args={"run_id": self.run_id, "notes": notes})
-        print(f"✅ GATE 1 Approved: Specification approved for run {self.run_id}")
+        self.event_log.emit(
+            "gate_1_spec_approved",
+            args={"run_id": self.run_id, "actor": actor_name, "policy_version": pol, "notes": notes},
+        )
+        print(f"✅ GATE 1 Approved by {actor_name}: Specification approved for run {self.run_id}")
 
     async def run_architect_stage(
         self,
@@ -202,14 +270,17 @@ class PipelineController:
         model: str,
         goal: str,
         repo_map: str,
+        defer_repo_writes: bool = False,
     ) -> ArchitectureDesign:
-        """Execute Software Architect agent to produce architecture artifact and contract stubs."""
+        """Execute Software Architect agent to produce architecture artifact and (optionally deferred) contract stubs."""
         arch_file = self.artifacts_dir / "architecture.md"
         arch_json_file = self.artifacts_dir / "architecture.json"
 
         if arch_json_file.exists():
             data = json.loads(arch_json_file.read_text(encoding="utf-8"))
             self.design = ArchitectureDesign.model_validate(data)
+            if not defer_repo_writes:
+                self.materialize_contracts()
             return self.design
 
         spec_text = (self.artifacts_dir / "spec.md").read_text(encoding="utf-8") if (self.artifacts_dir / "spec.md").exists() else goal
@@ -228,12 +299,15 @@ class PipelineController:
 
         schema = ArchitectureDesign.model_json_schema()
 
-        resp = await provider.chat(
+        resp = await self._call_provider(
+            provider=provider,
             model=model,
             messages=[
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
             ],
+            role="architect",
+            content_classes=["goal", "spec", "repo_map"],
             response_format=schema,
             max_tokens=8192,
         )
@@ -243,7 +317,8 @@ class PipelineController:
         except Exception as exc:
             logger.warning("Architecture schema validation failed: %s. Attempting repair...", exc)
             repair_prompt = f"Previous output failed validation:\n{exc}\n\nOutput strictly valid ArchitectureDesign JSON."
-            repair_resp = await provider.chat(
+            repair_resp = await self._call_provider(
+                provider=provider,
                 model=model,
                 messages=[
                     ChatMessage(role="system", content=system_prompt),
@@ -251,6 +326,8 @@ class PipelineController:
                     ChatMessage(role="assistant", content=resp.content),
                     ChatMessage(role="user", content=repair_prompt),
                 ],
+                role="architect",
+                content_classes=["goal", "spec", "repo_map", "architecture"],
                 response_format=schema,
                 max_tokens=8192,
             )
@@ -261,9 +338,34 @@ class PipelineController:
         arch_file.write_text(arch_md, encoding="utf-8")
         arch_json_file.write_text(self.design.model_dump_json(indent=2), encoding="utf-8")
 
-        # Write contract stubs into target repository (NEVER overwrite existing working source files)
+        if not defer_repo_writes:
+            self.materialize_contracts()
+
+        self.event_log.emit(
+            "architect_design_created",
+            args={
+                "contracts": [c.path for c in self.design.contracts],
+                "artifact_path": str(arch_file),
+                "deferred_repo_writes": defer_repo_writes,
+            },
+        )
+        return self.design
+
+    def materialize_contracts(self) -> None:
+        """Write architect contract stubs into repo_path safely (called after Gate 2 when deferred)."""
+        if not self.design:
+            arch_json_file = self.artifacts_dir / "architecture.json"
+            if arch_json_file.exists():
+                self.design = ArchitectureDesign.model_validate(json.loads(arch_json_file.read_text(encoding="utf-8")))
+        if not self.design:
+            return
         for contract in self.design.contracts:
-            target_path = self.repo_path / contract.path
+            target_path = (self.repo_path / contract.path).resolve()
+            try:
+                target_path.relative_to(self.repo_path)
+            except ValueError:
+                logger.warning("Skipping out-of-repo contract path '%s'", contract.path)
+                continue
             target_path.parent.mkdir(parents=True, exist_ok=True)
             if target_path.exists():
                 existing = target_path.read_text(encoding="utf-8", errors="ignore").strip()
@@ -274,42 +376,62 @@ class PipelineController:
 
         self._reconcile_package_structure()
 
-        self.event_log.emit(
-            "architect_design_created",
-            args={
-                "contracts": [c.path for c in self.design.contracts],
-                "artifact_path": str(arch_file),
-            },
-        )
-        return self.design
-
-    def check_gate_2_design_approval(self) -> bool:
-        """Verify HUMAN GATE 2 (approve-design)."""
-        if self.auto_approve_design:
-            if not self.design_approved_file.exists():
-                self.approve_design(notes="Auto-approved design via --auto-approve-design flag")
+    def check_gate_2_design_approval(self, risk_tier: str = "low") -> bool:
+        """Verify HUMAN GATE 2 (approve-design) bound to current architecture/spec hashes."""
+        design_hashes = compute_design_hashes(self.artifacts_dir)
+        ok, err, _ = check_approval_marker(self.design_approved_file, design_hashes)
+        if ok:
             return True
 
-        if self.design_approved_file.exists():
-            return True
+        if self.auto_approve_design and risk_tier != "high":
+            spec_hashes = compute_spec_hashes(self.artifacts_dir)
+            spec_ok = True
+            if spec_hashes:
+                spec_ok, _, _ = check_approval_marker(self.spec_approved_file, spec_hashes)
+            if spec_ok:
+                self.approve_design(
+                    notes="Auto-approved design via --auto-approve-design flag",
+                    actor="auto-approve-policy",
+                    risk_decision="low_risk_auto",
+                )
+                return True
 
-        self.event_log.emit("gate_2_design_paused", args={"run_id": self.run_id})
+        self.event_log.emit("gate_2_design_paused", args={"run_id": self.run_id, "reason": err, "risk_tier": risk_tier})
         raise GatePausedException(
-            f"\n⏸️  PAUSED AT GATE 2: Architecture Design Approval Required\n"
+            f"\n⏸️  PAUSED AT GATE 2: Architecture Design Approval Required ({err})\n"
             f"   Review architecture and contracts at: {self.artifacts_dir / 'architecture.md'}\n"
             f"   To approve: python main.py approve-design {self.run_id}\n"
         )
 
-    def approve_design(self, notes: str = "Human approved architecture design") -> None:
-        """Record human approval for Gate 2."""
+    def approve_design(
+        self,
+        notes: str = "Human approved architecture design",
+        actor: str = "",
+        risk_decision: str = "accepted",
+        policy_version: str = "",
+        base_sha: str = "",
+    ) -> None:
+        """Record human approval for Gate 2 bound to current architecture/spec hashes."""
+        actor_name = actor.strip() or default_operator_actor()
+        pol = policy_version or compute_policy_version()
+        base = base_sha or resolve_git_sha(self.repo_path, "HEAD")
+        design_hashes = compute_design_hashes(self.artifacts_dir)
         data = {
             "approved_at": datetime.now(timezone.utc).isoformat(),
             "run_id": self.run_id,
+            "actor": actor_name,
+            "risk_decision": risk_decision,
+            "policy_version": pol,
+            "base_sha": base,
+            "artifact_hashes": design_hashes,
             "notes": notes,
         }
         self.design_approved_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        self.event_log.emit("gate_2_design_approved", args={"run_id": self.run_id, "notes": notes})
-        print(f"✅ GATE 2 Approved: Architecture design approved for run {self.run_id}")
+        self.event_log.emit(
+            "gate_2_design_approved",
+            args={"run_id": self.run_id, "actor": actor_name, "policy_version": pol, "notes": notes},
+        )
+        print(f"✅ GATE 2 Approved by {actor_name}: Architecture design approved for run {self.run_id}")
 
     async def run_qa_test_first_stage(
         self,
@@ -317,10 +439,12 @@ class PipelineController:
         model: str,
     ) -> QATestSuite:
         """Execute QA agent to generate test-first suite and verify RED-check in sandbox."""
-        qa_json_file = self.artifacts_dir / "qa_tests.json"
+        qa_json_file = self.artifacts_dir / "qa_suite.json"
+        legacy_qa_json = self.artifacts_dir / "qa_tests.json"
 
-        if qa_json_file.exists():
-            data = json.loads(qa_json_file.read_text(encoding="utf-8"))
+        existing_qa_file = qa_json_file if qa_json_file.exists() else (legacy_qa_json if legacy_qa_json.exists() else None)
+        if existing_qa_file is not None:
+            data = json.loads(existing_qa_file.read_text(encoding="utf-8"))
             self.test_suite = QATestSuite.model_validate(data)
             return self.test_suite
 
@@ -345,12 +469,15 @@ class PipelineController:
         schema = QATestSuite.model_json_schema()
 
         # Call provider with JSON schema
-        resp = await provider.chat(
+        resp = await self._call_provider(
+            provider=provider,
             model=model,
             messages=[
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
             ],
+            role="qa",
+            content_classes=["goal", "spec", "architecture", "interface_stubs"],
             response_format=schema,
             max_tokens=8192,
         )
@@ -365,23 +492,37 @@ class PipelineController:
                 "Ensure all Python code inside 'content' has escaped newlines (\\n) and quotes (\\\"), "
                 "and ensure all strings and braces are properly closed."
             )
-            repair_resp = await provider.chat(
+            repair_resp = await self._call_provider(
+                provider=provider,
                 model=model,
                 messages=[
                     ChatMessage(role="system", content=system_prompt),
                     ChatMessage(role="user", content=user_content),
                     ChatMessage(role="user", content=repair_prompt),
                 ],
+                role="qa",
+                content_classes=["goal", "spec", "architecture", "interface_stubs", "test_files"],
                 response_format=schema,
                 max_tokens=8192,
             )
             self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
 
-        # Write test files to target repository
+        # Write test files to target repository without overwriting existing non-run tests
         for tf in self.test_suite.test_files:
-            tpath = self.repo_path / tf.path
+            tpath = (self.repo_path / tf.path).resolve()
+            try:
+                tpath.relative_to(self.repo_path)
+            except ValueError as exc:
+                raise QARedCheckError(f"QA test path '{tf.path}' escapes repository root.") from exc
+            if tpath.exists():
+                existing_txt = tpath.read_text(encoding="utf-8", errors="ignore")
+                if existing_txt != tf.content and tf.path not in self._qa_written_files and existing_txt.strip():
+                    raise QARedCheckError(
+                        f"Refusing to overwrite pre-existing test file '{tf.path}'; choose a distinct filename."
+                    )
             tpath.parent.mkdir(parents=True, exist_ok=True)
             tpath.write_text(tf.content, encoding="utf-8")
+            self._qa_written_files.add(tf.path)
 
         self._reconcile_package_structure()
 
@@ -394,7 +535,10 @@ class PipelineController:
         for attempt in range(2):
             try:
                 red_ok, msg = await RedCheckValidator.validate_red_check(
-                    self.test_suite, self.sandbox, worktree_dir=str(self.repo_path)
+                    self.test_suite,
+                    self.sandbox,
+                    worktree_dir=str(self.repo_path),
+                    allow_overwrite_paths=self._qa_written_files,
                 )
                 break
             except (QASyntaxOrImportError, QARedCheckError) as import_exc:
@@ -412,21 +556,35 @@ class PipelineController:
                     f"- Do NOT import non-existent modules or subpackages.\n\n"
                     f"Regenerate the complete, fixed QATestSuite JSON."
                 )
-                repair_resp = await provider.chat(
+                repair_resp = await self._call_provider(
+                    provider=provider,
                     model=model,
                     messages=[
                         ChatMessage(role="system", content=system_prompt),
                         ChatMessage(role="user", content=user_content),
                         ChatMessage(role="user", content=repair_prompt),
                     ],
+                    role="qa",
+                    content_classes=["goal", "spec", "architecture", "interface_stubs", "test_files", "gate_logs"],
                     response_format=schema,
                     max_tokens=8192,
                 )
                 self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
                 for tf in self.test_suite.test_files:
-                    tpath = self.repo_path / tf.path
+                    tpath = (self.repo_path / tf.path).resolve()
+                    try:
+                        tpath.relative_to(self.repo_path)
+                    except ValueError as exc:
+                        raise QARedCheckError(f"QA test path '{tf.path}' escapes repository root.") from exc
+                    if tpath.exists():
+                        existing_txt = tpath.read_text(encoding="utf-8", errors="ignore")
+                        if existing_txt != tf.content and tf.path not in self._qa_written_files and existing_txt.strip():
+                            raise QARedCheckError(
+                                f"Refusing to overwrite pre-existing test file '{tf.path}'; choose a distinct filename."
+                            )
                     tpath.parent.mkdir(parents=True, exist_ok=True)
                     tpath.write_text(tf.content, encoding="utf-8")
+                    self._qa_written_files.add(tf.path)
                 self._reconcile_package_structure()
         logger.info("QA Red-Check status: %s (%s)", red_ok, msg)
 
@@ -457,19 +615,6 @@ class PipelineController:
 
         if not self.design:
             return
-
-        import shutil
-
-        # Clean up any bogus/descriptive directories mistakenly created in target repo
-        if self.repo_path.exists():
-            for p in self.repo_path.iterdir():
-                if p.is_dir() and not p.name.startswith("."):
-                    if not p.name.isidentifier() and p.name not in ("tests", "docs", ".github", ".swarm"):
-                        try:
-                            shutil.rmtree(p)
-                            logger.info("Cleaned up invalid directory from target repo: %s", p.name)
-                        except Exception as exc:
-                            logger.warning("Could not remove invalid directory %s: %s", p.name, exc)
 
         non_python_dirs = {
             "tests", "docs", "static", "assets", "public", "templates",
@@ -525,7 +670,8 @@ class PipelineController:
                 encoding="utf-8",
             )
         pytest_ini = self.repo_path / "pytest.ini"
-        pytest_ini.write_text(f"[pytest]\npythonpath = .\n{testpaths_cfg}", encoding="utf-8")
+        if not pytest_ini.exists():
+            pytest_ini.write_text(f"[pytest]\npythonpath = .\n{testpaths_cfg}", encoding="utf-8")
 
     def generate_task_brief(
         self,
@@ -583,7 +729,7 @@ class PipelineController:
             "- Use Python Standard Library only unless explicit dependencies are provided.",
             "- Keep modules small (<= 150 lines) and strictly respect function signatures.",
             "- Write clean, type-annotated, tested code.",
-            "- CRITICAL FOR QUALITY GATES: The automated unit test suite verifies all public functions in the module (evaluate, format_result, and main). You must implement complete, working versions of all contract functions without leaving NotImplementedError stubs, so the quality gates pass deterministically on the first attempt.",
+            "- CRITICAL FOR QUALITY GATES: The automated unit and integration tests verify all public APIs, routes, and functions in the approved contracts. Implement complete, working behavior without leaving NotImplementedError stubs so quality gates pass on the first attempt.",
         ])
 
         if constraints:

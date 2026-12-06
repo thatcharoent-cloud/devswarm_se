@@ -83,6 +83,7 @@ async def run_agent_loop(
     max_files: int = 2,
     throughput_guard: ThroughputGuard | None = None,
     research_manager: Any = None,
+    cloud_gateway: Any = None,
 ) -> TaskExecutionResult:
     """Execute specialist agent tool loop to fulfill a task."""
     effective_model = model or role_spec.model or "qwen3.5:9b"
@@ -102,7 +103,7 @@ async def run_agent_loop(
     fs_tools = FileSystemTools(
         worktree_root=worktree_path,
         write_scope=write_scope or role_spec.default_write_scope,
-        max_output_chars=6000,
+        max_output_chars=12000,
     )
     cmd_tool = CommandTool(
         sandbox=sandbox,
@@ -332,13 +333,27 @@ async def run_agent_loop(
                 filtered = [td for td in tool_defs if getattr(td, "name", None) not in _passive_tools]
                 if filtered:
                     tool_defs = filtered
-            p_resp = await client.chat(
-                model=effective_model,
-                messages=chat_messages,
-                tools=tool_defs,
-                temperature=0.2,
-                max_tokens=num_predict,
-            )
+            if cloud_gateway is not None:
+                p_resp = await cloud_gateway.chat(
+                    provider=client,
+                    model=effective_model,
+                    messages=chat_messages,
+                    role=role_spec.name,
+                    content_classes=["goal", "spec", "architecture", "source_code"],
+                    file_names=list(write_scope or []),
+                    response_format=None,
+                    tools=tool_defs,
+                    temperature=0.2,
+                    max_tokens=num_predict,
+                )
+            else:
+                p_resp = await client.chat(
+                    model=effective_model,
+                    messages=chat_messages,
+                    tools=tool_defs,
+                    temperature=0.2,
+                    max_tokens=num_predict,
+                )
             tok_in = p_resp.usage.input_tokens
             tok_out = p_resp.usage.output_tokens
             tps = (tok_out / p_resp.latency_s) if p_resp.latency_s > 0 else 0.0

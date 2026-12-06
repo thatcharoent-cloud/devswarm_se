@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 import yaml
 
+from devswarm.platform.config_loader import resolve_config_path
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_ROLES_PATH = Path("config/roles.yaml")
@@ -74,7 +76,7 @@ class RoleRegistry:
     """Registry managing available specialist roles from configuration."""
 
     def __init__(self, config_path: str | Path = DEFAULT_ROLES_PATH) -> None:
-        self.config_path = Path(config_path)
+        self.config_path = resolve_config_path(config_path)
         self._roles: dict[str, RoleSpec] = {}
         self.load()
 
