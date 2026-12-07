@@ -26,6 +26,9 @@ class TraceabilityRecord:
     tests: list[str] = field(default_factory=list)
     status: str = "PENDING"  # PENDING, PASS, FAIL, WAIVED
     waived: bool = False
+    category: str = "functional"
+    doc_deliverable: str = ""
+    doc_owner: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -35,6 +38,9 @@ class TraceabilityRecord:
             "tests": self.tests,
             "status": self.status,
             "waived": self.waived,
+            "category": self.category,
+            "doc_deliverable": self.doc_deliverable,
+            "doc_owner": self.doc_owner,
         }
 
 
@@ -66,6 +72,9 @@ class TraceabilityMatrix:
                 tests=qa_map.get(ac.id, []),
                 status="WAIVED" if is_waived else "PENDING",
                 waived=is_waived,
+                category=str(getattr(ac, "category", "functional") or "functional"),
+                doc_deliverable=str(getattr(ac, "doc_deliverable", "") or ""),
+                doc_owner=str(getattr(ac, "doc_owner", "") or ""),
             )
             records[ac.id] = rec
 
@@ -168,12 +177,25 @@ class TraceabilityMatrix:
                 unresolved.append(f"{ac_id}: {rec.description} (status: {rec.status})")
         return len(unresolved) == 0, unresolved
 
+    def summary_counts(self) -> dict[str, int]:
+        """Compute required and documentation criterion pass/total denominators."""
+        required = [r for r in self.records.values() if not r.waived]
+        docs = [r for r in required if r.category == "documentation"]
+        waived = [r for r in self.records.values() if r.waived]
+        return {
+            "required_passed": sum(1 for r in required if r.status == "PASS"),
+            "required_total": len(required),
+            "documentation_passed": sum(1 for r in docs if r.status == "PASS"),
+            "documentation_total": len(docs),
+            "waived_count": len(waived),
+        }
+
     def to_markdown(self) -> str:
-        """Render markdown traceability table for PR report."""
+        """Render markdown traceability table and pass/denominator summary for PR report."""
         lines = [
             "### 📋 Acceptance Criteria Traceability Matrix",
-            "| AC ID | Description | Planned Tasks | Automated Tests | Gate Status |",
-            "|---|---|---|---|:---:|",
+            "| AC ID | Category | Description | Planned Tasks | Automated Tests | Gate Status |",
+            "|---|---|---|---|---|:---:|",
         ]
 
         for rec in self.records.values():
@@ -188,7 +210,16 @@ class TraceabilityMatrix:
             else:
                 status_icon = "⏳ `PENDING`"
 
-            lines.append(f"| `{rec.ac_id}` | {rec.description} | {tasks_str} | {tests_str} | {status_icon} |")
+            doc_note = f" *(Owner: `{rec.doc_owner}`, Path: `{rec.doc_deliverable}`)*" if (rec.category == "documentation" and (rec.doc_owner or rec.doc_deliverable)) else ""
+            lines.append(f"| `{rec.ac_id}` | `{rec.category}` | {rec.description}{doc_note} | {tasks_str} | {tests_str} | {status_icon} |")
+
+        counts = self.summary_counts()
+        lines.append("")
+        lines.append(
+            f"**Acceptance Coverage:** {counts['required_passed']}/{counts['required_total']} required criteria passing "
+            f"(Documentation: {counts['documentation_passed']}/{counts['documentation_total']}, "
+            f"Waived: {counts['waived_count']})"
+        )
 
         return "\n".join(lines)
 

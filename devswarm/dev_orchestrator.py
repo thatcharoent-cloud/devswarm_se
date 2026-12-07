@@ -1303,12 +1303,14 @@ class DevOrchestrator:
         trace_md = ""
         unresolved_issues: list[str] = []
         traceability_ready = True
+        acceptance_summary: dict[str, int] = {}
         if hasattr(self, "traceability") and self.traceability:
             test_gate = cum_gate_res.results.get("test")
             test_out = (test_gate.stdout + "\n" + test_gate.stderr) if test_gate else ""
             test_rc = test_gate.exit_code if test_gate else (0 if cum_gate_res.passed else 1)
             self.traceability.update_test_results(test_out, test_rc)
             traceability_ready, unresolved_issues = self.traceability.is_review_ready()
+            acceptance_summary = self.traceability.summary_counts()
             if not traceability_ready and unresolved_issues:
                 self.event_log.emit("traceability_incomplete", args={"unresolved": unresolved_issues})
             trace_md = self.traceability.render_matrix_markdown()
@@ -1340,6 +1342,7 @@ class DevOrchestrator:
             review_verdict=review_report.verdict,
             reviewer_confidence=review_report.confidence_score,
             traceability_ready=traceability_ready,
+            acceptance_summary=acceptance_summary,
             unresolved_issues=unresolved_issues,
             waived_acs=self.waived_acs,
             expected_policy_version=compute_policy_version(),

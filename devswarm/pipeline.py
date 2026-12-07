@@ -32,6 +32,7 @@ from devswarm.agents.qa_schema import (
     QARedCheckError,
     QASyntaxOrImportError,
     QAVacuousTestsError,
+    validate_qa_ac_coverage,
 )
 from devswarm.platform.events import EventLog
 from devswarm.platform.readiness import (
@@ -457,13 +458,23 @@ class PipelineController:
 
         qa_research = await self._role_research("qa", f"{self.spec.problem_statement if self.spec else ''} {arch_text[:200]}", k=4)
         contract_files = [c.path for c in (self.design.contracts if self.design else [])]
+        spec_obj = self.spec
+        if spec_obj is None and (self.artifacts_dir / "spec.json").exists():
+            try:
+                spec_obj = PMSpecification.model_validate(
+                    json.loads((self.artifacts_dir / "spec.json").read_text(encoding="utf-8"))
+                )
+            except Exception:
+                spec_obj = None
+        ac_ids = [ac.id for ac in (spec_obj.acceptance_criteria if spec_obj else [])]
         user_content = (
             f"Approved Specification:\n{spec_text}\n\n"
             f"Approved Architecture & Contracts:\n{arch_text}\n\n"
             + (f"QA Testing Research Findings (Perplexity):\n{qa_research}\n\n" if qa_research else "")
             + f"Target Contract Stubs in Repository:\n" + "\n".join(f"- {c}" for c in contract_files) + "\n\n"
-            "Generate the complete QATestSuite JSON with 'test_files' and 'ac_mapping' strictly following the schema above. "
-            "Ensure test files import directly from the available contract stub files (e.g. from calculator import ...)."
+            + (f"Every Acceptance Criterion ID below MUST appear in ac_mapping with >=1 test: {ac_ids}\n" if ac_ids else "")
+            + "Generate the complete QATestSuite JSON with 'test_files' and 'ac_mapping' strictly following the schema above. "
+            "Ensure test files import directly from the available contract stub files."
         )
 
         schema = QATestSuite.model_json_schema()
@@ -484,12 +495,16 @@ class PipelineController:
 
         try:
             self.test_suite = QATestSuite.model_validate(resp.parsed_json())
+            coverage_errs = validate_qa_ac_coverage(self.test_suite, spec_obj)
+            if coverage_errs:
+                raise ValueError("; ".join(coverage_errs))
         except Exception as exc:
-            logger.warning("QA schema validation failed: %s. Attempting repair...", exc)
+            logger.warning("QA schema/coverage validation failed: %s. Attempting repair...", exc)
             repair_prompt = (
-                f"The previous output had schema validation errors:\n{exc}\n\n"
+                f"The previous output had validation errors:\n{exc}\n\n"
                 "Output strictly valid, complete JSON with top-level keys 'test_files' and 'ac_mapping'. "
-                "Ensure all Python code inside 'content' has escaped newlines (\\n) and quotes (\\\"), "
+                "Map EVERY listed Acceptance Criterion ID in 'ac_mapping' to >=1 test node ID, "
+                "escape newlines (\\n) and quotes (\\\") inside 'content', "
                 "and ensure all strings and braces are properly closed."
             )
             repair_resp = await self._call_provider(
@@ -506,6 +521,9 @@ class PipelineController:
                 max_tokens=8192,
             )
             self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
+            coverage_errs = validate_qa_ac_coverage(self.test_suite, spec_obj)
+            if coverage_errs:
+                raise QARedCheckError("; ".join(coverage_errs))
 
         # Write test files to target repository without overwriting existing non-run tests
         for tf in self.test_suite.test_files:

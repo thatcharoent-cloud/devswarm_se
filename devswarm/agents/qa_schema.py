@@ -88,6 +88,30 @@ class QATestSuite(BaseModel):
         return self
 
 
+def validate_qa_ac_coverage(
+    suite: QATestSuite,
+    spec: Any,
+    waived_acs: list[str] | set[str] | None = None,
+) -> list[str]:
+    """Return error messages for every non-waived spec AC lacking a non-empty test mapping."""
+    if spec is None:
+        return []
+    criteria = getattr(spec, "acceptance_criteria", None) or []
+    waived = {str(w).strip().upper() for w in (waived_acs or ()) if str(w).strip()}
+    norm_mapping = {
+        str(k).strip().upper(): [str(t).strip() for t in (v or []) if str(t).strip()]
+        for k, v in (suite.ac_mapping or {}).items()
+    }
+    errors: list[str] = []
+    for ac in criteria:
+        ac_id = str(getattr(ac, "id", "") or "").strip().upper()
+        if not ac_id or ac_id in waived:
+            continue
+        if not norm_mapping.get(ac_id):
+            errors.append(f"Acceptance criterion '{ac_id}' has no mapped automated test in QATestSuite.ac_mapping.")
+    return errors
+
+
 class QARedCheckError(Exception):
     """Base exception for red-check failures."""
 

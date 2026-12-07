@@ -12,14 +12,48 @@ Code renders .swarm/runs/<run_id>/artifacts/spec.md.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+_CATEGORY_ALIASES = {
+    "doc": "documentation",
+    "docs": "documentation",
+    "documentation": "documentation",
+    "readme": "documentation",
+    "ui": "ux",
+    "ux": "ux",
+    "frontend": "ux",
+    "accessibility": "ux",
+    "api": "backend",
+    "backend": "backend",
+    "cli": "backend",
+    "e2e": "integration",
+    "fullstack": "integration",
+    "integration": "integration",
+    "quality": "quality",
+    "security": "quality",
+    "performance": "quality",
+    "functional": "functional",
+}
 
 
 class AcceptanceCriterion(BaseModel):
     """Numbered, observable, and testable acceptance criterion."""
     id: str = Field(description="Unique identifier, e.g. AC-1, AC-2")
     description: str = Field(description="Clear behavioral expectation")
+    category: Literal["functional", "ux", "backend", "integration", "documentation", "quality"] = Field(
+        default="functional",
+        description="Criterion area: functional, ux, backend, integration, documentation, or quality",
+    )
+    doc_deliverable: str = Field(
+        default="",
+        description="Target document path (e.g. README.md) when category is documentation",
+    )
+    doc_owner: str = Field(
+        default="",
+        description="Assigned documentation owner role (e.g. frontend, backend, docs)",
+    )
     verification_method: str = Field(
         default="Automated unit test",
         description="How QA verifies it, e.g. automated unit test, CLI assertion",
@@ -38,6 +72,24 @@ class AcceptanceCriterion(BaseModel):
                 for k in ("desc", "text", "statement", "criterion", "name"):
                     if k in data and data[k]:
                         data["description"] = str(data[k])
+                        break
+            if "category" not in data or not data.get("category"):
+                for k in ("area", "type", "kind"):
+                    if k in data and data[k]:
+                        data["category"] = str(data[k])
+                        break
+            if isinstance(data.get("category"), str):
+                norm_cat = data["category"].strip().lower().replace("-", "_").replace(" ", "_")
+                data["category"] = _CATEGORY_ALIASES.get(norm_cat, "functional")
+            if "doc_deliverable" not in data or not data.get("doc_deliverable"):
+                for k in ("doc_path", "document_path", "deliverable"):
+                    if k in data and data[k]:
+                        data["doc_deliverable"] = str(data[k])
+                        break
+            if "doc_owner" not in data or not data.get("doc_owner"):
+                for k in ("owner", "documentation_owner"):
+                    if k in data and data[k]:
+                        data["doc_owner"] = str(data[k])
                         break
             if "verification_method" not in data or not data.get("verification_method"):
                 for k in ("verification", "test", "verification_method", "test_method", "method"):
@@ -136,12 +188,31 @@ def render_spec_markdown(spec: PMSpecification, run_id: str = "") -> str:
     lines.extend([
         "",
         "## 3. Numbered Acceptance Criteria",
-        "| ID | Description | Verification Method | Observable Result |",
-        "|---|---|---|---|",
+        "| ID | Category | Description | Verification Method | Observable Result |",
+        "|---|---|---|---|---|",
     ])
 
     for ac in spec.acceptance_criteria:
-        lines.append(f"| `{ac.id}` | {ac.description} | {ac.verification_method} | {ac.observable_result} |")
+        doc_suffix = ""
+        if ac.category == "documentation":
+            parts = [p for p in (ac.doc_owner, ac.doc_deliverable) if p]
+            if parts:
+                doc_suffix = f" ({': '.join(parts)})"
+        lines.append(
+            f"| `{ac.id}` | `{ac.category}` | {ac.description}{doc_suffix} | "
+            f"{ac.verification_method} | {ac.observable_result} |"
+        )
+
+    doc_acs = [ac for ac in spec.acceptance_criteria if ac.category == "documentation"]
+    if doc_acs:
+        lines.extend([
+            "",
+            "### Product Documentation Deliverables",
+        ])
+        for ac in doc_acs:
+            owner = ac.doc_owner or "unassigned"
+            path = ac.doc_deliverable or "product README / guide"
+            lines.append(f"- `{ac.id}` — Owner: `{owner}` | Deliverable: `{path}` — {ac.description}")
 
     lines.extend([
         "",

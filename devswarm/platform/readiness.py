@@ -204,6 +204,7 @@ class ReadinessRecord:
     review_verdict: str = ""
     reviewer_confidence: float = 0.0
     traceability_ready: bool = True
+    acceptance_summary: dict[str, int] = field(default_factory=dict)
     unresolved_issues: list[str] = field(default_factory=list)
     waived_acs: list[str] = field(default_factory=list)
     spec_approved: bool = False
@@ -230,6 +231,7 @@ class ReadinessRecord:
             "review_verdict": self.review_verdict,
             "reviewer_confidence": self.reviewer_confidence,
             "traceability_ready": self.traceability_ready,
+            "acceptance_summary": self.acceptance_summary,
             "unresolved_issues": self.unresolved_issues,
             "waived_acs": self.waived_acs,
             "spec_approved": self.spec_approved,
@@ -258,6 +260,7 @@ class ReadinessRecord:
             review_verdict=str(data.get("review_verdict", "")),
             reviewer_confidence=float(data.get("reviewer_confidence", 0.0)),
             traceability_ready=bool(data.get("traceability_ready", True)),
+            acceptance_summary=dict(data.get("acceptance_summary") or {}),
             unresolved_issues=list(data.get("unresolved_issues") or []),
             waived_acs=list(data.get("waived_acs") or []),
             spec_approved=bool(data.get("spec_approved", False)),
@@ -298,6 +301,7 @@ def evaluate_run_readiness(
     review_verdict: str,
     reviewer_confidence: float,
     traceability_ready: bool,
+    acceptance_summary: dict[str, int] | None = None,
     unresolved_issues: list[str] | None = None,
     waived_acs: list[str] | None = None,
     expected_policy_version: str = "",
@@ -453,6 +457,7 @@ def evaluate_run_readiness(
         review_verdict=verdict_norm,
         reviewer_confidence=reviewer_confidence,
         traceability_ready=traceability_ready,
+        acceptance_summary=dict(acceptance_summary or {}),
         unresolved_issues=unresolved,
         waived_acs=waivers,
         spec_approved=spec_ok,

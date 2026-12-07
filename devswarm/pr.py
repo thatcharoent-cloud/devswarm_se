@@ -132,11 +132,20 @@ class PRGenerator:
                 "\n**Readiness Blockers:**\n" + "\n".join(f"- ⛔ {b}" for b in blockers_list) + "\n"
                 if blockers_list else ""
             )
+            acc_summary = getattr(readiness_record, "acceptance_summary", None) or {}
+            acc_line = ""
+            if acc_summary and acc_summary.get("required_total", 0) > 0:
+                acc_line = (
+                    f"**Acceptance Criteria:** {acc_summary.get('required_passed', 0)}/{acc_summary.get('required_total', 0)} required passing "
+                    f"(Documentation: {acc_summary.get('documentation_passed', 0)}/{acc_summary.get('documentation_total', 0)}, "
+                    f"Waived: {acc_summary.get('waived_count', 0)})  \n"
+                )
             readiness_meta = (
                 f"**Readiness State:** `{readiness_record.state}` | **Risk Tier:** `{r_tier}`  \n"
                 f"**Candidate SHA:** `{c_sha[:12] if c_sha else 'unknown'}` | "
                 f"**Base SHA:** `{b_sha[:12] if b_sha else 'unknown'}` | "
                 f"**Policy Version:** `{pol_v or 'unknown'}`\n"
+                + acc_line
                 + blockers_block
             )
 
