@@ -430,7 +430,7 @@ class DevOrchestrator:
             "4. Prefer many small tasks over few large ones (recommend 2 to 6 tasks total).\n"
             "5. If two tasks write to the same file, the subsequent task MUST include the previous task in depends_on. Parallel tasks must have completely disjoint write scopes.\n"
             "6. You NEVER edit code directly.\n"
-            "7. Output valid JSON matching the schema.\n"
+            "7. Output valid, compact JSON matching the schema (keep task descriptions concise: 1-3 sentences).\n"
             "8. STDLIB ONLY: Use ONLY standard Python library unless the user explicitly requested external frameworks.\n"
             "9. CONTRACT COVERAGE: Every interface contract stub file listed below MUST be owned in write_scope by at least one implementation task so no NotImplementedError stubs remain.\n"
             "10. TEST SCOPING: Populate `test_scope` on each task ONLY with test files that already exist in the repository OR are explicitly included in that task's (or an upstream dependency's) `write_scope` (leaving full-suite checks to the final tester task).\n"
@@ -456,6 +456,7 @@ class DevOrchestrator:
         )
 
         schema = EngineeringPlan.model_json_schema()
+        plan_max_tokens = max(self.num_predict, 8192)
 
         # Attempt 1
         logger.info("Generating engineering plan with model: %s", self.model)
@@ -473,7 +474,7 @@ class DevOrchestrator:
                 run_id=self.run_id,
                 response_format=schema,
                 temperature=0.1,
-                max_tokens=max(self.num_predict, 4096),
+                max_tokens=plan_max_tokens,
             )
             resp = OllamaChatResponse(
                 model=self.model,
@@ -493,7 +494,7 @@ class DevOrchestrator:
                     {"role": "user", "content": user_content},
                 ],
                 format=schema,
-                options={"num_ctx": self.num_ctx, "temperature": 0.1, "num_predict": self.num_predict},
+                options={"num_ctx": self.num_ctx, "temperature": 0.1, "num_predict": plan_max_tokens},
                 keep_alive="-1",
             )
 
@@ -521,7 +522,6 @@ class DevOrchestrator:
                 retry_messages = [
                     ChatMessage(role="system", content=system_prompt),
                     ChatMessage(role="user", content=user_content),
-                    ChatMessage(role="assistant", content=resp.content),
                     ChatMessage(role="user", content=repair_prompt),
                 ]
                 p_retry = await self.cloud_gateway.chat(
@@ -533,7 +533,7 @@ class DevOrchestrator:
                     run_id=self.run_id,
                     response_format=schema,
                     temperature=0.0,
-                    max_tokens=self.num_predict,
+                    max_tokens=plan_max_tokens,
                 )
                 retry_resp = OllamaChatResponse(
                     model=self.model,
@@ -551,11 +551,10 @@ class DevOrchestrator:
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_content},
-                        {"role": "assistant", "content": resp.content},
                         {"role": "user", "content": repair_prompt},
                     ],
                     format=schema,
-                    options={"num_ctx": self.num_ctx, "temperature": 0.0, "num_predict": self.num_predict},
+                    options={"num_ctx": self.num_ctx, "temperature": 0.0, "num_predict": plan_max_tokens},
                     keep_alive="-1",
                 )
 

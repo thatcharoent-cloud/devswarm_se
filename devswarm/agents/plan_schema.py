@@ -279,5 +279,6 @@ def build_plan_repair_prompt(original_plan_json: str, errors: list[str]) -> str:
         "3. Each task must have at most 2 write_scope entries.\n"
         "4. Each task must have at most 5 lines of acceptance criteria.\n"
         "5. Parallel-capable tasks must not have overlapping write scopes.\n"
-        f"Original attempted plan:\n{original_plan_json}\n"
+        "6. Keep task descriptions (1-3 sentences) and acceptance criteria concise so the complete JSON closes cleanly without truncation.\n"
+        f"Original attempted plan snippet:\n{original_plan_json[:3000]}\n"
     )

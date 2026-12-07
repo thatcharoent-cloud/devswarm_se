@@ -195,3 +195,69 @@ async def test_orchestrator_status_output(tmp_path):
     # Printing status table should run without exception
     orch.print_status_table()
 
+
+@pytest.mark.asyncio
+async def test_engineering_plan_repair_uses_high_token_budget(tmp_path):
+    from devswarm.providers.base import BaseProvider, ProviderResponse
+
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    init_git_repo(repo_dir)
+    swarm_dir = tmp_path / "swarm"
+
+    seen_calls: list[dict] = []
+
+    class RecordingProvider(BaseProvider):
+        name = "anthropic"
+
+        def __init__(self) -> None:
+            super().__init__(name="anthropic")
+            self.calls = 0
+
+        async def chat(self, model, messages, **kwargs):
+            self.calls += 1
+            seen_calls.append({"messages": messages, "max_tokens": kwargs.get("max_tokens")})
+            if self.calls == 1:
+                return ProviderResponse(content='{"goal": "truncated", "tasks": [', model=model)
+            valid = {
+                "goal": "Build calc",
+                "assumptions": [],
+                "tasks": [
+                    {
+                        "id": "t1",
+                        "title": "Build",
+                        "role": "backend",
+                        "description": "Implement calc",
+                        "acceptance_criteria": ["works"],
+                        "depends_on": [],
+                        "write_scope": ["calc.py"],
+                        "minutes_budget": 5.0,
+                    }
+                ],
+            }
+            return ProviderResponse(content=json.dumps(valid), model=model)
+
+        async def list_models(self):
+            return []
+
+        async def health_check(self):
+            return True
+
+    prov = RecordingProvider()
+    orch = DevOrchestrator(
+        repo_path=repo_dir,
+        goal="Build calc",
+        client=prov,
+        sandbox=MockSandbox(),
+        swarm_dir=swarm_dir,
+    )
+    orch.outbound_filter.record_acknowledgment("anthropic", orch.model)
+    plan = await orch.generate_plan(["Stdlib only"])
+    assert len(plan.tasks) == 1
+    assert len(seen_calls) == 2
+    assert seen_calls[0]["max_tokens"] >= 8192
+    assert seen_calls[1]["max_tokens"] >= 8192
+    # Repair turn must not echo broken JSON as a separate assistant message
+    assert all(m.role != "assistant" for m in seen_calls[1]["messages"])
+
+
