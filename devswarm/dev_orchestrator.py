@@ -1475,13 +1475,21 @@ class DevOrchestrator:
         return self._infer_task_test_scope(task, worktree_path)
 
     def _infer_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
-        """Infer targeted test files for an intermediate task when other tasks are still pending."""
+        """Infer targeted test files for an intermediate task without running unfinished tasks' tests."""
         if task.role == "tester":
             return None
         all_tasks = self.task_queue.get_all_tasks()
         other_unfinished = [
             t for t in all_tasks
-            if t.id != task.id and t.state in (TaskState.PENDING, TaskState.READY, TaskState.RUNNING)
+            if t.id != task.id
+            and t.role != "tester"
+            and t.state in (
+                TaskState.PENDING,
+                TaskState.READY,
+                TaskState.RUNNING,
+                TaskState.FAILED,
+                TaskState.BLOCKED,
+            )
         ]
         if not other_unfinished:
             return None
@@ -1497,6 +1505,12 @@ class DevOrchestrator:
         if not all_test_files:
             return None
 
+        deferred_tests = {
+            tf.strip().replace("\\", "/").lstrip("./")
+            for t in other_unfinished
+            for tf in (t.test_scope or [])
+            if tf.strip()
+        }
         own_stems = {
             Path(w).stem.lower()
             for w in task.write_scope
@@ -1510,9 +1524,26 @@ class DevOrchestrator:
         tokens = own_stems | own_dirs
         matched = [
             tf for tf in all_test_files
-            if any(tok and tok in Path(tf).stem.lower() for tok in tokens)
+            if tf not in deferred_tests
+            and any(tok and tok in Path(tf).stem.lower() for tok in tokens)
         ]
-        return matched or None
+        upstream_done_tests = [
+            tf.strip().replace("\\", "/").lstrip("./")
+            for t in all_tasks
+            if t.id != task.id and t.state == TaskState.DONE
+            for tf in (t.test_scope or [])
+            if tf.strip()
+            and tf.strip().replace("\\", "/").lstrip("./") not in deferred_tests
+            and (worktree_path / tf.strip().replace("\\", "/").lstrip("./")).exists()
+        ]
+        combined = sorted(set(matched + upstream_done_tests))
+        if combined:
+            return combined
+        ready_tests = [tf for tf in all_test_files if tf not in deferred_tests]
+        if ready_tests:
+            return ready_tests
+        # If every existing test belongs to unfinished tasks, return [] to skip intermediate pytest
+        return [] if deferred_tests else None
 
     async def _try_auto_replan(self, failed_task: SwarmTask, failure_reason: str) -> bool:
         """Attempt once to dynamically split a failed task into two smaller subtasks."""

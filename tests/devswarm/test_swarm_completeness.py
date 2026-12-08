@@ -202,6 +202,7 @@ def test_worktree_commit_excludes_pycache_and_ds_store(tmp_path: Path) -> None:
 async def test_orchestrator_auto_replan_splits_failed_task(tmp_path: Path) -> None:
     import subprocess
     from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.llm.mock_llm import MockLLM
     from devswarm.providers.base import BaseProvider, ProviderResponse, TokenUsage
 
     repo = tmp_path / "repo"
@@ -510,6 +511,7 @@ async def test_auto_replan_drops_deferred_missing_test_scope(tmp_path: Path) -> 
     """When _try_auto_replan defers creating a test file in part1, part1 drops it from write/test scope."""
     import json
     from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.llm.mock_llm import MockLLM
     from devswarm.providers.base import BaseProvider, ProviderResponse
 
     class DummyProvider(BaseProvider):
@@ -611,3 +613,43 @@ def test_all_nine_roles_have_grounding_prompts_and_prototype_brief_propagation(t
     assert "POST /todos" in brief
     assert "UI / Prototype Blueprint" in brief
     assert "Sidebar + single quick-add input" in brief
+
+
+def test_infer_task_test_scope_excludes_unfinished_task_tests(tmp_path: Path) -> None:
+    """Intermediate task with empty test_scope must not run unimplemented tests owned by pending/failed tasks."""
+    from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.llm.mock_llm import MockLLM
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    for fname in ("test_ac1_core.py", "test_ac3_ui.py", "test_ac7_docs.py"):
+        (repo / "tests" / fname).write_text("def test_ok(): pass\n", encoding="utf-8")
+
+    orch = DevOrchestrator(
+        repo_path=repo,
+        goal="Calculator",
+        client=MockLLM(),
+        sandbox=MockSandbox(),
+        swarm_dir=tmp_path / ".swarm",
+    )
+    t1 = SwarmTask(id="T1", title="Core", role="backend", description="core", write_scope=["calculator.py"], test_scope=["tests/test_ac1_core.py"])
+    t2 = SwarmTask(id="T2", title="Server", role="backend", description="server", write_scope=["server.py"], test_scope=[])
+    t3 = SwarmTask(id="T3", title="UI", role="frontend", description="ui", write_scope=["ui_state.py"], test_scope=["tests/test_ac3_ui.py"])
+    t5 = SwarmTask(id="T5", title="Docs", role="backend", description="docs", write_scope=["README.md"], test_scope=["tests/test_ac7_docs.py"])
+    t6 = SwarmTask(id="T6", title="Full", role="tester", description="all", write_scope=[], test_scope=["tests/test_ac1_core.py", "tests/test_ac3_ui.py", "tests/test_ac7_docs.py"])
+    orch.task_queue.add_tasks([t1, t2, t3, t5, t6])
+    orch.task_queue.set_state("T1", TaskState.DONE)
+    orch.task_queue.set_state("T2", TaskState.RUNNING)
+    orch.task_queue.set_state("T3", TaskState.FAILED)
+    orch.task_queue.set_state("T5", TaskState.BLOCKED)
+
+    scoped = orch._resolve_task_test_scope(t2, repo)
+    assert scoped == ["tests/test_ac1_core.py"]
+    assert orch._resolve_task_test_scope(t6, repo) == [
+        "tests/test_ac1_core.py",
+        "tests/test_ac3_ui.py",
+        "tests/test_ac7_docs.py",
+    ]
+    # Also verify case where all existing tests are deferred to unfinished peer tasks -> returns [] (skip intermediate pytest)
+    orch.task_queue.set_state("T1", TaskState.PENDING)
+    assert orch._resolve_task_test_scope(t2, repo) == []

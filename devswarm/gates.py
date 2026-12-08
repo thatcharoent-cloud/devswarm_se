@@ -586,7 +586,9 @@ class GateRunner:
             if "{files}" in default_command and files_arg == ".":
                 return None
             cmd = default_command.replace("{files}", files_arg)
-            if gate_name == "test" and test_scope:
+            if gate_name == "test" and test_scope is not None:
+                if not test_scope:
+                    return None
                 cmd = f"{default_command.replace('{files}', '').strip()} {' '.join(test_scope)}".strip()
             return cmd
 
