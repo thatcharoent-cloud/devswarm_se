@@ -5,7 +5,7 @@ tests/devswarm/test_mock_llm.py — Unit tests verifying MockLLM functionality.
 import json
 import pytest
 from devswarm.llm.mock_llm import MockLLM
-from devswarm.llm.ollama_client import OllamaStallError
+from devswarm.llm.types import LLMStallError as OllamaStallError
 
 
 @pytest.mark.asyncio

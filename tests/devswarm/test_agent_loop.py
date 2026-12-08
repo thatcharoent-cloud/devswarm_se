@@ -334,3 +334,93 @@ async def test_agent_loop_nudges_after_consecutive_read_turns(test_env) -> None:
     assert "read_file" in seen_tool_names[5]
     assert "read_file" not in seen_tool_names[7]
     assert "edit_file" in seen_tool_names[7]
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_skips_throughput_guard_for_cloud_provider(test_env) -> None:
+    """Remote cloud providers must not trip the local RAM swap ThroughputGuard."""
+    from devswarm.providers.base import ProviderResponse, TokenUsage, ToolCall
+    from devswarm.providers.mock_provider import MockProvider
+    from devswarm.platform.guards import ThroughputGuard
+
+    provider = MockProvider(name="siliconflow")
+    calls = {"n": 0}
+
+    async def slow_cloud_chat(model, messages, tools=None, temperature=0.2, max_tokens=2048):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            tc = ToolCall(
+                id=f"c_{calls['n']}",
+                name="read_file",
+                arguments={"path": "calc.py", "start_line": calls["n"], "end_line": calls["n"] + 1},
+            )
+        else:
+            tc = ToolCall(
+                id="c_done",
+                name="finish_task",
+                arguments={"summary": "Cloud done", "files_modified": []},
+            )
+        # 10 output tokens / 5.0s latency = 2.0 tok/s (< 5.0 min_tokens_per_sec)
+        return ProviderResponse(
+            content="",
+            model=model,
+            tool_calls=[tc],
+            usage=TokenUsage(input_tokens=100, output_tokens=10),
+            latency_s=5.0,
+        )
+
+    provider.chat = slow_cloud_chat  # type: ignore[method-assign]
+    guard = ThroughputGuard(min_tokens_per_sec=5.0, streak_limit=3)
+
+    res = await run_agent_loop(
+        task_id="task-cloud-tps",
+        task_title="Cloud latency tolerance",
+        task_description="Read calc.py then finish",
+        role_spec=test_env["role_spec"],
+        write_scope=["calc.py"],
+        acceptance_criteria=["Finishes cleanly"],
+        worktree_dir=test_env["worktree"],
+        client=provider,
+        sandbox=test_env["sandbox"],
+        budget=test_env["budget"],
+        kill_switch=test_env["kill_switch"],
+        event_log=test_env["event_log"],
+        throughput_guard=guard,
+        max_turns=6,
+    )
+
+    assert res.success is True
+    assert guard.consecutive_slow_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_enforces_throughput_guard_for_local_client(test_env) -> None:
+    """Local Ollama/MockLLM inference still trips ThroughputGuard on 3 consecutive slow calls."""
+    from devswarm.platform.guards import ThroughputCollapsedError, ThroughputGuard
+
+    client: MockLLM = test_env["client"]
+    slow_calls = [
+        {"content": "", "tokens_per_sec": 2.0, "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "calc.py", "start_line": 1, "end_line": 1}}}]},
+        {"content": "", "tokens_per_sec": 2.0, "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "calc.py", "start_line": 2, "end_line": 2}}}]},
+        {"content": "", "tokens_per_sec": 2.0, "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "calc.py", "start_line": 1, "end_line": 2}}}]},
+    ]
+    client.set_scripted_responses(slow_calls)
+    guard = ThroughputGuard(min_tokens_per_sec=5.0, streak_limit=3)
+
+    with pytest.raises(ThroughputCollapsedError):
+        await run_agent_loop(
+            task_id="task-local-tps",
+            task_title="Local memory guard",
+            task_description="Trigger slow local guard",
+            role_spec=test_env["role_spec"],
+            write_scope=["calc.py"],
+            acceptance_criteria=["Guards memory"],
+            worktree_dir=test_env["worktree"],
+            client=client,
+            sandbox=test_env["sandbox"],
+            budget=test_env["budget"],
+            kill_switch=test_env["kill_switch"],
+            event_log=test_env["event_log"],
+            throughput_guard=guard,
+            max_turns=5,
+        )

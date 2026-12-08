@@ -29,7 +29,6 @@ from devswarm.providers.base import (
     ToolDefinition,
 )
 from devswarm.providers.mock_provider import MockProvider
-from devswarm.providers.ollama_adapter import OllamaAdapter
 from devswarm.providers.openai_adapter import OpenAICompatibleAdapter
 from devswarm.providers.anthropic_adapter import AnthropicAdapter
 from devswarm.llm.mock_llm import MockLLM
@@ -112,53 +111,6 @@ async def test_mock_provider_scripted_responses():
     assert resp.usage.input_tokens == 1000
     assert resp.usage.output_tokens == 500
     assert resp.cost_usd == pytest.approx(0.004)
-
-
-@pytest.mark.asyncio
-async def test_ollama_adapter_normalization():
-    mock_ollama = MockLLM()
-    mock_ollama.add_response(
-        content="Calculated result",
-        tool_calls=[{"id": "call_0", "function": {"name": "add", "arguments": {"a": 2, "b": 3}}}],
-        prompt_eval_count=80,
-        eval_count=40,
-    )
-
-    adapter = OllamaAdapter(client=mock_ollama)
-    resp = await adapter.chat(
-        model="qwen2.5-coder:7b",
-        messages=[ChatMessage(role="user", content="Calculate 2 + 3")],
-    )
-
-    assert resp.content == "Calculated result"
-    assert len(resp.tool_calls) == 1
-    assert resp.tool_calls[0].name == "add"
-    assert resp.tool_calls[0].arguments == {"a": 2, "b": 3}
-    assert resp.usage.input_tokens == 80
-    assert resp.usage.output_tokens == 40
-    assert resp.cost_usd == 0.0  # 100% Free local
-
-
-@pytest.mark.asyncio
-async def test_ollama_adapter_extracts_tool_call_from_content():
-    mock_ollama = MockLLM()
-    # Model puts tool call in content instead of tool_calls field
-    mock_ollama.add_response(
-        content='```json\n{"name": "add_numbers", "arguments": {"a": 12, "b": 30}}\n```',
-        tool_calls=[],
-        prompt_eval_count=60,
-        eval_count=30,
-    )
-
-    adapter = OllamaAdapter(client=mock_ollama)
-    resp = await adapter.chat(
-        model="qwen2.5-coder:7b",
-        messages=[ChatMessage(role="user", content="Call add_numbers")],
-    )
-
-    assert len(resp.tool_calls) == 1
-    assert resp.tool_calls[0].name == "add_numbers"
-    assert resp.tool_calls[0].arguments == {"a": 12, "b": 30}
 
 
 @pytest.mark.asyncio

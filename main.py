@@ -34,10 +34,7 @@ from pathlib import Path
 
 from devswarm.approval import ApprovalManager
 from devswarm.dev_orchestrator import DevOrchestrator
-from devswarm.llm.bench import ModelBenchmark
-from devswarm.llm.doctor import Doctor
 from devswarm.llm.mock_llm import MockLLM
-from devswarm.llm.ollama_client import OllamaClient
 from devswarm.platform.guards import KillSwitch
 from devswarm.platform.sandbox import DockerSandbox, MockSandbox
 
@@ -65,18 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the clean DevSwarm argument parser."""
     p = argparse.ArgumentParser(
         prog="devswarm",
-        description="DevSwarm: Autonomous Local Software Engineering Swarm running on Apple Silicon via Ollama.",
+        description="DevSwarm: Autonomous Software Engineering Swarm powered by cloud LLM providers.",
     )
 
     subparsers = p.add_subparsers(dest="subcommand", help="Available subcommands")
-
-    # Subcommand: doctor
-    sub_doc = subparsers.add_parser("doctor", help="Check local environment, Metal GPU offload, and Ollama capabilities.")
-    sub_doc.add_argument("--mock", action="store_true", help="Run doctor probe in mock mode.")
-
-    # Subcommand: bench-models
-    sub_bench = subparsers.add_parser("bench-models", help="Benchmark candidate models on this hardware sequentially.")
-    sub_bench.add_argument("--mock", action="store_true", help="Run benchmark in mock mode.")
 
     # Subcommand: prepare-image
     sub_prep = subparsers.add_parser("prepare-image", help="Build the Docker sandbox image with preinstalled tools.")
@@ -193,7 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("UNSAFE_LOCAL_EXEC", "false").lower() in ("true", "1", "yes"),
         help="Run commands directly on host without Docker container isolation (for local dev/testing only).",
     )
-    p.add_argument("--offline", action="store_true", default=False, help="Disable cloud providers and fallback to local Ollama models.")
+    p.add_argument("--offline", action="store_true", default=False, help="Block outbound cloud calls (use with --mock for dry runs).")
     p.add_argument("--cloud-sees-code", action="store_true", default=False, help="Allow sending code diffs/source to cloud roles.")
     p.add_argument("--log-payloads", action="store_true", default=False, help="Log full text payloads in outbound audit log.")
     p.add_argument("--auto-approve-design", action="store_true", default=False, help="Automatically approve Gate 2 for low-risk runs.")
@@ -211,25 +200,6 @@ def build_parser() -> argparse.ArgumentParser:
 async def async_main(args: argparse.Namespace) -> int:
     """Main asynchronous execution router."""
     # 1. Handle Subcommands
-    if args.subcommand == "doctor":
-        client = MockLLM() if args.mock else OllamaClient()
-        doc = Doctor(client=client)
-        report = await doc.run_diagnostics()
-        print(report.to_markdown())
-        print(f"\n📄 Diagnostic report saved to: {report.artifact_path}")
-        return 0 if report.overall_status in ("PASS", "WARN") else 1
-
-    if args.subcommand == "bench-models":
-        client = MockLLM() if args.mock else OllamaClient()
-        bench = ModelBenchmark(client=client)
-        print("🚀 Running Swarm Model Benchmark across candidate models...")
-        results = await bench.run()
-        print(f"\n✅ Completed benchmark for {len(results)} candidate models.")
-        print(f"📄 Markdown comparison report saved to: {bench.report_path}")
-        report_content = bench.report_path.read_text(encoding="utf-8")
-        print("\n" + report_content)
-        return 0
-
     if args.subcommand == "prepare-image":
         print(f"📦 Preparing Docker Sandbox Image: {args.sandbox_image}")
         docker_cli = shutil.which("docker")
@@ -506,10 +476,9 @@ async def async_main(args: argparse.Namespace) -> int:
         print("   Usage: python main.py --repo <path> --goal \"<description>\"", file=sys.stderr)
         return 1
 
-    print("🚀 DevSwarm starting (Local Software Engineering Swarm)")
+    print("🚀 DevSwarm starting (Cloud Software Engineering Swarm)")
     print(f"    Repository: {args.repo}")
     print(f"    Goal      : {goal or f'(Resuming run: {args.resume})'}")
-    print(f"    Profile   : 16 GB Apple Silicon (macOS Metal GPU)")
 
     client = MockLLM() if args.mock else None
     sandbox = MockSandbox() if args.mock else DockerSandbox(

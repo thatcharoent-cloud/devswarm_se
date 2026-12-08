@@ -1,14 +1,12 @@
 # config/roles.yaml
-# Specialist role specifications for the Hybrid Engineering Swarm.
-# Cloud-capable roles: pm, architect, qa, reviewer.
-# Local coding roles (pinned to local Ollama on Apple Silicon): backend, tester.
-# By default, only backend and tester are enabled for standard task loops.
+# Specialist role specifications for the Cloud Engineering Swarm.
+# All roles route through configured cloud providers (e.g. siliconflow, anthropic, openai).
 
 roles:
   pm:
     enabled: false                     # Activated in hybrid spec pipeline
     description: "Product Manager: researches competitor UX benchmarks via Perplexity and converts goals into spec.md with testable ACs (AC-1..n) and open questions."
-    provider: "siliconflow"              # Suggested: strongest cloud model or ollama
+    provider: "siliconflow"              # Configured cloud provider
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. claude-3-7-sonnet or gpt-4o
     thinking: false
     max_tokens: 4096
@@ -30,7 +28,7 @@ roles:
   architect:
     enabled: false                     # Activated in hybrid architecture pipeline
     description: "Software Architect: designs stack, API endpoints, UI prototype blueprint, folder structure, interface contract stubs, ADRs, and technical risks from spec + research."
-    provider: "siliconflow"              # Suggested: strongest cloud model or ollama
+    provider: "siliconflow"              # Configured cloud provider
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. claude-3-7-sonnet or gpt-4o
     thinking: false
     max_tokens: 4096
@@ -54,7 +52,7 @@ roles:
   qa:
     enabled: false                     # Activated in test-first & post-implementation pipeline
     description: "QA Engineer: writes test-first test suites from ACs/contracts (RED-check verified) and conducts post-implementation review."
-    provider: "siliconflow"                 # Suggested: mid-tier cloud model or ollama
+    provider: "siliconflow"              # Configured cloud provider
     model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. gpt-4o-mini or claude-3-5-haiku
     thinking: false
     max_tokens: 4096
@@ -170,7 +168,7 @@ roles:
   reviewer:
     enabled: false                     # Activated during senior code review
     description: "Senior Code Reviewer: reviews quality gates, diffs, spec vs code traceability, and signs off PR."
-    provider: "siliconflow"              # Optional cloud model or ollama
+    provider: "siliconflow"              # Configured cloud provider
     model: "deepseek-ai/DeepSeek-V4-Pro-0813"            # e.g. claude-3-5-haiku or gpt-4o-mini
     thinking: true
     max_tokens: 4096

@@ -91,10 +91,9 @@ def test_cloud_budget_exceeded_role_cap():
 
 def test_provider_registry_offline_fallback():
     reg = ProviderRegistry(offline=True, mock_mode=True)
-    # PM role is configured as cloud provider 'anthropic' in config/roles.yaml
     provider, model, thinking, max_tokens, classes = reg.get_role_binding("pm")
 
-    # In offline mode, PM must fall back to local Ollama
-    assert provider.name == "ollama"
-    assert "qwen" in model.lower()
+    # In offline + mock mode, PM resolves to non-cloud mock provider
+    assert provider.name == "mock"
+    assert model
 

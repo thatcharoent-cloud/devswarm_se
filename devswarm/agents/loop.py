@@ -25,7 +25,7 @@ from devswarm.agents.context import AgentContext
 from devswarm.agents.parser import extract_tool_calls, ParsedToolCall
 from devswarm.agents.prompts import build_system_prompt
 from devswarm.agents.roles import RoleSpec
-from devswarm.llm.ollama_client import OllamaChatResponse, OllamaClient
+from devswarm.llm.types import ChatResponse as OllamaChatResponse
 from devswarm.platform.budget import SwarmBudget
 from devswarm.platform.events import EventLog
 from devswarm.platform.guards import LoopDetector, KillSwitch, KillSwitchTriggeredError, ThroughputGuard
@@ -71,7 +71,7 @@ async def run_agent_loop(
     write_scope: list[str],
     acceptance_criteria: list[str],
     worktree_dir: Path | str,
-    client: OllamaClient | BaseProvider,
+    client: Any | BaseProvider,
     sandbox: Sandbox,
     budget: SwarmBudget,
     kill_switch: KillSwitch,
@@ -398,7 +398,8 @@ async def run_agent_loop(
             role=role_spec.name,
         )
 
-        if throughput_guard is not None and resp.tokens_per_sec > 0:
+        is_local_inference = (not isinstance(client, BaseProvider)) or getattr(client, "name", "") == "ollama"
+        if throughput_guard is not None and is_local_inference and resp.tokens_per_sec > 0:
             throughput_guard.record_call(resp.tokens_per_sec)
 
         # Extract tool calls tolerantly

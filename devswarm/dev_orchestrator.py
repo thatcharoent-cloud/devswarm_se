@@ -43,7 +43,7 @@ from devswarm.gates import GateRunner, GateSuiteResult
 from devswarm.reviewer import SwarmReviewer, ReviewReport
 from devswarm.pr import PRGenerator
 from devswarm.llm.mock_llm import MockLLM
-from devswarm.llm.ollama_client import OllamaClient, OllamaChatResponse
+from devswarm.llm.types import ChatResponse as OllamaChatResponse
 from devswarm.platform.artifacts import ArtifactStore
 from devswarm.platform.budget import SwarmBudget, BudgetExceededError
 from devswarm.platform.config_loader import resolve_config_path
@@ -54,9 +54,7 @@ from devswarm.platform.guards import (
     LoopDetector,
     ThroughputGuard,
     ThroughputCollapsedError,
-    CaffeinateContext,
     CriticalMemoryPressureError,
-    check_battery_state,
     check_memory_pressure_critical,
 )
 from devswarm.platform.manifest import build_manifest, RunManifest
@@ -105,7 +103,7 @@ class DevOrchestrator:
         self,
         repo_path: Path | str,
         goal: str,
-        client: OllamaClient | None = None,
+        client: Any = None,
         sandbox: Sandbox | None = None,
         roles_config_path: str | Path = DEFAULT_ROLES_PATH,
         models_config_path: str | Path = DEFAULT_MODELS_PATH,
@@ -168,9 +166,9 @@ class DevOrchestrator:
         self.max_run_minutes = float(os.getenv("MAX_RUN_MINUTES") or 45.0)
         self.max_task_minutes = float(os.getenv("MAX_TASK_MINUTES") or 10.0)
 
-        # Active Model Tag (respect .env override, never mutate tags without asking)
+        # Active Cloud Provider & Model (respect .env overrides)
         self.orch_provider_name = os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow")
-        default_orch_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017" if self.orch_provider_name == "siliconflow" else "qwen3.5:9b"
+        default_orch_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
         self.model = os.getenv("ORCHESTRATOR_MODEL") or os.getenv("MODEL") or default_orch_model
 
         # Run ID, resume snapshot restoration, and directories
@@ -279,11 +277,7 @@ class DevOrchestrator:
             if is_mock:
                 self.client = MockLLM()
             else:
-                try:
-                    self.client = self.provider_registry.get_provider(self.orch_provider_name)
-                except Exception as exc:
-                    logger.warning("Could not instantiate provider %s (%s); falling back to OllamaClient", self.orch_provider_name, exc)
-                    self.client = OllamaClient()
+                self.client = self.provider_registry.get_provider(self.orch_provider_name)
 
         debugger_provider = None
         debugger_model = "claude-3-5-haiku"
@@ -586,19 +580,10 @@ class DevOrchestrator:
 
     async def execute_run(self) -> int:
         """Execute the full devswarm workflow: clarify, plan, schedule, and merge."""
-        with CaffeinateContext():
-            return await self._execute_run_inner()
+        return await self._execute_run_inner()
 
     async def _execute_run_inner(self) -> int:
         self.kill_switch.check()
-
-        # Laptop awareness: warn if running on battery
-        on_battery, batt_msg = check_battery_state()
-        if on_battery:
-            print(f"\n⚠️  [BATTERY WARNING] MacBook is running on Battery Power!")
-            print(f"    {batt_msg}")
-            print("    For sustained GPU performance and to prevent sleep/throttling, connect to AC power.\n")
-            self.event_log.emit("battery_warning", args={"info": batt_msg})
 
         # 1. Initialize manifest (preserve original target_commit when resuming)
         manifest = build_manifest(

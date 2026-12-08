@@ -23,7 +23,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from devswarm.agents.prompts import REVIEWER_SYSTEM_PROMPT
-from devswarm.llm.ollama_client import OllamaClient
 from devswarm.platform.budget import SwarmBudget
 from devswarm.platform.events import EventLog
 from devswarm.providers.base import BaseProvider, ChatMessage
@@ -119,13 +118,13 @@ class SwarmReviewer:
 
     def __init__(
         self,
-        client: OllamaClient | None = None,
+        client: Any = None,
         provider: BaseProvider | None = None,
         repo_path: Path | str = ".",
         budget: SwarmBudget | None = None,
         event_log: EventLog | None = None,
         reviewer_model: str | None = None,
-        default_model: str = "qwen3.5:9b",
+        default_model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1017",
         num_ctx: int = 16384,
         cloud_gateway: Any = None,
         run_id: str = "",

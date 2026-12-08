@@ -100,11 +100,11 @@ def test_role_provider_bindings() -> None:
     assert "DeepSeek" in qa_mod
 
     be_prov, be_mod, _, _, _ = reg.get_role_binding("backend")
-    assert be_prov.name in ("ollama", "siliconflow")
+    assert be_prov.name == "siliconflow"
     assert any(k in be_mod.lower() for k in ("qwen", "kimi", "deepseek"))
 
     test_prov, test_mod, _, _, _ = reg.get_role_binding("tester")
-    assert test_prov.name in ("ollama", "siliconflow")
+    assert test_prov.name == "siliconflow"
     assert any(k in test_mod.lower() for k in ("qwen", "kimi", "deepseek"))
 
     rev_prov, rev_mod, _, _, _ = reg.get_role_binding("reviewer")

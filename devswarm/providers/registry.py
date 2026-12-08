@@ -18,7 +18,6 @@ from devswarm.platform.config_loader import resolve_config_path
 from devswarm.providers.anthropic_adapter import AnthropicAdapter
 from devswarm.providers.base import BaseProvider, ModelPricing
 from devswarm.providers.mock_provider import MockProvider
-from devswarm.providers.ollama_adapter import OllamaAdapter
 from devswarm.providers.openai_adapter import OpenAICompatibleAdapter
 
 logger = logging.getLogger(__name__)
@@ -97,7 +96,10 @@ class ProviderRegistry:
         # Instantiate provider adapter
         inst: BaseProvider
         if p_type == "ollama":
-            inst = OllamaAdapter(base_url=base_url or "http://127.0.0.1:11434", default_timeout_s=timeout)
+            raise ValueError(
+                f"Provider '{name}' uses local Ollama, which has been removed. "
+                "Configure a cloud provider (e.g. siliconflow, anthropic, openai) in config/providers.yaml."
+            )
         elif p_type == "anthropic":
             inst = AnthropicAdapter(
                 base_url=base_url or "https://api.anthropic.com/v1",
@@ -138,26 +140,21 @@ class ProviderRegistry:
         Applies --offline fallback if active.
         """
         role_cfg = self.roles_config.get(role, {})
-        target_provider = role_cfg.get("provider", "ollama")
+        default_prov = os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow")
+        target_provider = role_cfg.get("provider", default_prov)
         target_model = role_cfg.get("model", "")
         thinking = bool(role_cfg.get("thinking", False))
         max_tokens = int(role_cfg.get("max_tokens", 2048))
         content_classes = list(role_cfg.get("allowed_content_classes", ["*"]))
 
-        # Check offline override
-        if self.offline and target_provider.lower() != "ollama":
-            logger.warning(
-                "Role '%s' configured for cloud provider '%s' (%s), but --offline is active. "
-                "Falling back to local Ollama (expect reduced reasoning/spec quality).",
-                role, target_provider, target_model,
-            )
-            target_provider = "ollama"
-            target_model = os.getenv("DEFAULT_LOCAL_MODEL", "qwen2.5-coder:7b")
+        if self.offline and self.mock_mode:
+            target_provider = "mock"
+            target_model = target_model or "mock-model"
 
         # Resolve placeholder <set model id>
         if not target_model or target_model == "<set model id>":
-            if target_provider.lower() == "ollama":
-                target_model = "qwen2.5-coder:7b"
+            if target_provider.lower() == "siliconflow":
+                target_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
             elif target_provider.lower() == "anthropic":
                 target_model = "claude-3-7-sonnet"
             elif target_provider.lower() == "openai":

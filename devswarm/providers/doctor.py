@@ -18,7 +18,6 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from devswarm.llm.doctor import Doctor as OllamaDoctor
 from devswarm.providers.base import (
     BaseProvider,
     ChatMessage,
@@ -62,7 +61,7 @@ class ProvidersDoctor:
         key_env = cfg.get("api_key_env", "")
         api_key = os.getenv(key_env) if key_env else None
 
-        key_present = bool(api_key) or provider_name == "ollama" or skip_live_calls or self.registry.mock_mode
+        key_present = bool(api_key) or skip_live_calls or self.registry.mock_mode
 
         if not key_present:
             return ProviderCheckResult(
@@ -227,10 +226,10 @@ class ProvidersDoctor:
         roles_to_check = ["pm", "architect", "qa", "backend", "tester", "reviewer"]
         for role_name in roles_to_check:
             r_cfg = self.registry.roles_config.get(role_name, {})
-            prov_name = r_cfg.get("provider", "ollama")
+            prov_name = r_cfg.get("provider", os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow"))
             model_name = r_cfg.get("model", "")
             if model_name == "<set model id>" or not model_name:
-                model_name = "qwen2.5-coder:7b" if prov_name == "ollama" else "mock-model"
+                model_name = "mock-model"
 
             res = await self.check_provider_model(prov_name, model_name, skip_live_calls=skip_live_calls)
             results.append(res)
@@ -245,26 +244,5 @@ class ProvidersDoctor:
                 f"{res.latency_ms:.0f}ms | "
                 f"**{res.status}** |"
             )
-
-        # Check local Ollama health if configured
-        if "ollama" in self.registry.providers_config and not skip_live_calls:
-            lines.append("")
-            lines.append("## Local Ollama Diagnostic")
-            backend_cfg = self.registry.roles_config.get("backend", {})
-            ollama_model = backend_cfg.get("model") or os.getenv("MODEL") or "qwen2.5-coder:7b"
-            ollama_doc = OllamaDoctor(model=ollama_model)
-            try:
-                report = await ollama_doc.run_diagnostics()
-                lines.append(f"- Status: **{report.overall_status}** (Model: `{ollama_model}`)")
-                for c in report.checks:
-                    if c.status != "PASS":
-                        lines.append(f"  - [{c.status}] **{c.name}**: {c.message}")
-                        if c.recommendation:
-                            lines.append(f"    👉 Recommendation: {c.recommendation}")
-                sys_mem = report.system_info.get("memory", {})
-                if sys_mem:
-                    lines.append(f"- Memory Info: {sys_mem}")
-            except Exception as exc:
-                lines.append(f"- Ollama check error: {exc}")
 
         return "\n".join(lines)

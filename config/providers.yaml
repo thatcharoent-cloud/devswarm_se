@@ -3,15 +3,6 @@
 # API keys are read strictly from environment variables. Do NOT put raw keys here.
 
 providers:
-  ollama:
-    type: "ollama"
-    base_url: "http://127.0.0.1:11434"
-    api_key_env: "OLLAMA_API_KEY"
-    default_timeout_s: 180.0
-    max_retries: 3
-    rate_limit:
-      requests_per_minute: 120
-
   openai:
     type: "openai_compatible"
     base_url: "https://api.openai.com/v1"

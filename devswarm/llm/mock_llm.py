@@ -1,14 +1,8 @@
 """
-devswarm.llm.mock_llm — Scripted MockLLM implementing the OllamaClient interface.
+devswarm.llm.mock_llm — Scripted MockLLM client for offline unit/integration testing.
 
-Used across test suites to verify:
-  - Tool calling loops
-  - Structured output parsing and schema validation
-  - Stall detection and timeout handling
-  - Retry logic on connection errors
-  - Doctor diagnostics
-  - Benchmark workflows
-No real Ollama calls or network access required.
+Used across test suites to verify tool-calling loops, structured output validation,
+stall detection, and retry logic with zero network calls.
 """
 
 from __future__ import annotations
@@ -17,12 +11,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from devswarm.llm.ollama_client import (
-    OllamaChatResponse,
-    OllamaError,
-    OllamaAPIError,
-    OllamaStallError,
-    OllamaConnectionError,
+from devswarm.llm.types import (
+    ChatResponse as OllamaChatResponse,
+    LLMAPIError as OllamaAPIError,
+    LLMConnectionError as OllamaConnectionError,
+    LLMError as OllamaError,
+    LLMStallError as OllamaStallError,
 )
 
 
