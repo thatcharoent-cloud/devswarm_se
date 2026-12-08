@@ -713,7 +713,10 @@ class PipelineController:
 
         if self.spec:
             for ac in self.spec.acceptance_criteria:
-                brief_lines.append(f"- **{ac.id}:** {ac.description} (Expected: {ac.observable_result})")
+                brief_lines.append(
+                    f"- **{ac.id}:** {ac.description} "
+                    f"(Expected: {ac.observable_result}; Verification: {ac.verification_method})"
+                )
         else:
             brief_lines.append("- Implement features to satisfy acceptance criteria.")
 

@@ -19,7 +19,22 @@ With the planning and QA roles enabled, DevSwarm writes a spec and design for yo
 
 DevSwarm tests each task and checks the combined changes before review. When a check fails or the reviewer finds a defect, it can try a bounded repair and run the checks again. It records the results, review findings, and acceptance evidence in `PR.md` under the run directory. You can inspect the candidate branch in Git or use the local dashboard to follow the run.
 
-Python is the best starting point. The default sandbox image contains Python test tools. For other stacks or browser tests, use an image that includes the runtimes, dependencies, and test tools your project needs. Configure a separate end-to-end command to run browser checks as part of a DevSwarm run.
+Python is the best starting point. The default sandbox image contains Python test tools. For other stacks or browser tests, use an image that includes the runtimes, dependencies, and test tools your project needs.
+
+### Frontend verification
+
+Include `frontend` and `tester` when planning a web feature. Give each browser acceptance check a user action and a visible result. For example, click Add, type a task name, submit, and verify that the new task appears in the list. Keep keyboard operation, small-screen layout, and error recovery as separate checks when they matter.
+
+Set these in the DevSwarm `.env` or export them before starting and resuming. Replace the example command with your project's existing browser test command.
+
+```dotenv
+DEVSWARM_E2E_CMD="python -m pytest -v tests/test_browser.py"
+DEVSWARM_E2E_REQUIRED=true
+```
+
+The command runs in the sandbox against the integrated candidate before review and after review fixes. Use a test runner that starts and stops the application, drives a browser locally, and returns a failure if required checks fail or no required checks run. Include the browser and its dependencies in the sandbox image. `PR.md` records the end-to-end gate result, including when it did not run. With `DEVSWARM_E2E_REQUIRED=true`, a missing command or a failed run blocks readiness.
+
+For acceptance criteria with a verification method beginning with `Browser E2E`, map the criterion to the full pytest node ID and use verbose pytest output (`-v` or `-rA`). DevSwarm looks for that test's result in the end-to-end gate output. A passing unit or HTTP suite leaves that criterion pending.
 
 ## Getting started
 

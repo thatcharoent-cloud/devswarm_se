@@ -34,6 +34,32 @@ from devswarm.platform.sandbox import MockSandbox
 from devswarm.traceability import TraceabilityMatrix
 
 
+def test_browser_acceptance_requires_e2e_execution_evidence():
+    test_id = "tests/test_browser.py::test_click_updates_display"
+    spec = PMSpecification(acceptance_criteria=[
+        AcceptanceCriterion(
+            id="AC-1",
+            description="Clicking a keypad button updates the display.",
+            verification_method="Browser E2E in the running app",
+        ),
+    ])
+    matrix = TraceabilityMatrix.create_from_spec(spec, qa_mapping={"AC-1": [test_id]})
+
+    matrix.update_test_results(f"{test_id} PASSED", exit_code=0)
+    assert not matrix.is_review_ready()[0]
+    assert matrix.records["AC-1"].status == "PENDING"
+
+    matrix.update_test_results("", exit_code=0, e2e_output=f"{test_id} FAILED")
+    assert matrix.records["AC-1"].status == "FAIL"
+
+    matrix.update_test_results("", exit_code=0, e2e_output=f"{test_id} PASSED", e2e_passed=False)
+    assert matrix.records["AC-1"].status == "PENDING"
+
+    matrix.update_test_results("", exit_code=0, e2e_output=f"{test_id} PASSED")
+    assert matrix.is_review_ready()[0]
+    assert "Browser E2E" in matrix.render_matrix_markdown()
+
+
 def test_pm_schema_validation_and_renderer():
     # 1. Valid Specification
     spec_data = {

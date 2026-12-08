@@ -86,6 +86,13 @@ class PRGenerator:
             status_icon = "✅ PASSED" if g_res.passed else "❌ FAILED"
             req_str = "Yes" if g_res.required else "No"
             gate_rows.append(f"| `{g_name}` | {status_icon} | {req_str} | {g_res.duration_s:.2f}s |")
+        e2e_result = gate_result.results.get("e2e")
+        if e2e_result is None:
+            gate_rows.append("| `e2e` | Not run | No | — |")
+        e2e_details = (
+            f"\n\n**End-to-end check:** {e2e_result.error_message}"
+            if e2e_result and e2e_result.error_message else ""
+        )
         gates_table = (
             "| Gate | Result | Required | Duration |\n"
             "|---|:---:|:---:|:---:|\n"
@@ -258,7 +265,7 @@ class PRGenerator:
 ## 3. Deterministic Quality Gates
 {gates_table}
 
-**Gate Suite Summary:** {gate_result.summary}
+**Gate Suite Summary:** {gate_result.summary}{e2e_details}
 
 ---
 

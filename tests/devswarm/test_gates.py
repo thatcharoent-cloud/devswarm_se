@@ -76,6 +76,46 @@ async def test_gate_runner_all_passed(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_required_e2e_runs_once_on_the_integrated_candidate(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVSWARM_E2E_REQUIRED", "true")
+    monkeypatch.setenv("DEVSWARM_E2E_CMD", "python -m pytest -v tests/test_browser.py")
+    (tmp_path / "package.json").write_text("{}")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    sandbox = MockSandbox()
+    runner = GateRunner(sandbox=sandbox)
+    runner.gates = {"e2e": GateConfig(name="e2e", enabled=False, required=False)}
+
+    task_result = await runner.run_suite(tmp_path, modified_files=["app.js"], include_e2e=False)
+    assert task_result.passed
+    assert sandbox.executed_commands == []
+
+    sandbox.add_result(stderr="Expected the display to show 5", exit_code=1)
+    candidate_result = await runner.run_suite(tmp_path)
+    assert not candidate_result.passed
+    assert candidate_result.results["e2e"].required
+    assert "Expected the display to show 5" in candidate_result.feedback_prompt
+    assert [call["command"] for call in sandbox.executed_commands] == [
+        "python -m pytest -v tests/test_browser.py",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_required_e2e_without_a_command_blocks_readiness(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVSWARM_E2E_REQUIRED", "true")
+    monkeypatch.delenv("DEVSWARM_E2E_CMD", raising=False)
+    sandbox = MockSandbox()
+    runner = GateRunner(sandbox=sandbox)
+    runner.gates = {}
+
+    result = await runner.run_suite(tmp_path)
+
+    assert not result.passed
+    assert result.results["e2e"].required
+    assert "No end-to-end command configured" in result.feedback_prompt
+    assert sandbox.executed_commands == []
+
+
+@pytest.mark.asyncio
 async def test_gate_runner_command_failure_generates_feedback(tmp_path: Path) -> None:
     worktree = tmp_path / "wt"
     worktree.mkdir()

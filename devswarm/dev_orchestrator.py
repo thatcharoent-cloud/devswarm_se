@@ -434,7 +434,11 @@ class DevOrchestrator:
             "8. STDLIB ONLY: Use ONLY standard Python library unless the user explicitly requested external frameworks.\n"
             "9. CONTRACT COVERAGE: Every interface contract stub file listed below MUST be owned in write_scope by at least one implementation task so no NotImplementedError stubs remain.\n"
             "10. TEST SCOPING: Populate `test_scope` on each task ONLY with test files that already exist in the repository OR are explicitly included in that task's (or an upstream dependency's) `write_scope` (leaving full-suite checks to the final tester task).\n"
-            "11. UI/API CONTRACT ALIGNMENT: When both `backend` and `frontend` roles exist, ensure `backend` exposes/finalizes API endpoints BEFORE dependent `frontend` tasks wire UI calls, so frontend never guesses URLs or payload fields.\n\n"
+            "11. FRONTEND OWNERSHIP: When the frontend role is available, assign browser UI, styling, and client state to frontend tasks. "
+            "Make API-driven UI tasks depend on the tasks that implement the API.\n"
+            "12. BROWSER VERIFICATION: For web UI changes, plan a tester task after frontend and backend integration. "
+            "Exercise real clicks or keyboard input in the running app and assert the visible result. "
+            "Check relevant mobile layout, focus, and failure states. Keep browser evidence separate from source inspection and HTTP tests.\n\n"
             f"{repo_map}\n"
         )
 
@@ -875,6 +879,7 @@ class DevOrchestrator:
                     worktree_dir=session.worktree_path,
                     modified_files=verified_modified,
                     test_scope=test_scope,
+                    include_e2e=False,
                 )
 
                 all_modified = verified_modified
@@ -934,6 +939,7 @@ class DevOrchestrator:
                         worktree_dir=session.worktree_path,
                         modified_files=all_modified,
                         test_scope=test_scope,
+                        include_e2e=False,
                     )
                     diag = extract_failure_diagnostics(gate_res) if not gate_res.passed else ""
                     self.attempt_manager.record_attempt(
@@ -998,6 +1004,7 @@ class DevOrchestrator:
                             worktree_dir=session.worktree_path,
                             modified_files=all_modified,
                             test_scope=test_scope,
+                            include_e2e=False,
                         )
                         diag = extract_failure_diagnostics(gate_res) if not gate_res.passed else ""
                         self.attempt_manager.record_attempt(
@@ -1338,7 +1345,11 @@ class DevOrchestrator:
             test_gate = cum_gate_res.results.get("test")
             test_out = (test_gate.stdout + "\n" + test_gate.stderr) if test_gate else ""
             test_rc = test_gate.exit_code if test_gate else (0 if cum_gate_res.passed else 1)
-            self.traceability.update_test_results(test_out, test_rc)
+            e2e_gate = cum_gate_res.results.get("e2e")
+            e2e_out = e2e_gate.stdout + "\n" + e2e_gate.stderr if e2e_gate else ""
+            self.traceability.update_test_results(
+                test_out, test_rc, e2e_output=e2e_out, e2e_passed=e2e_gate is not None and e2e_gate.passed
+            )
             traceability_ready, unresolved_issues = self.traceability.is_review_ready()
             acceptance_summary = self.traceability.summary_counts()
             if not traceability_ready and unresolved_issues:
@@ -1837,6 +1848,7 @@ class DevOrchestrator:
             gate_res = await self.gate_runner.run_suite(
                 worktree_dir=self.repo_path,
                 modified_files=[tf.path for tf in qa_suite.test_files],
+                include_e2e=False,
             )
             self.event_log.emit(
                 "qa_post_pass_complete",

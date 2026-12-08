@@ -225,6 +225,8 @@ class GateRunner:
         worktree_dir: Path | str,
         modified_files: list[str] | None = None,
         test_scope: list[str] | None = None,
+        *,
+        include_e2e: bool = True,
     ) -> GateSuiteResult:
         """Execute all enabled gates in deterministic sequence."""
         start_time = time.monotonic()
@@ -253,14 +255,34 @@ class GateRunner:
         high_risk_flagged = self.security_scanner.check_high_risk_paths(files)
         has_high_risk = len(high_risk_flagged) > 0
 
-        for gate_name, gate in self.gates.items():
-            e2e_override = os.getenv("DEVSWARM_E2E_CMD", "").strip() if gate_name == "e2e" else ""
-            if not gate.enabled and not e2e_override:
+        e2e_override = os.getenv("DEVSWARM_E2E_CMD", "").strip() if include_e2e else ""
+        require_e2e = include_e2e and os.getenv("DEVSWARM_E2E_REQUIRED", "").strip().lower() in ("1", "true", "yes")
+        gates = self.gates
+        if (e2e_override or require_e2e) and "e2e" not in gates:
+            gates = {**gates, "e2e": GateConfig(name="e2e", enabled=False, required=False, timeout_s=60)}
+
+        for gate_name, gate in gates.items():
+            is_e2e = gate_name == "e2e"
+            if is_e2e and not include_e2e:
                 continue
+            enabled = gate.enabled or (is_e2e and (e2e_override or require_e2e))
+            if not enabled:
+                continue
+            required = gate.required or (is_e2e and require_e2e)
 
             gate_start = time.monotonic()
+            e2e_command = (e2e_override or gate.command).strip() if is_e2e else ""
 
-            if gate.type == "builtin_security_scan" or gate_name == "security":
+            if is_e2e and not e2e_command:
+                res = GateResult(
+                    name=gate_name,
+                    stage=gate_name,
+                    passed=False,
+                    exit_code=1,
+                    error_message="No end-to-end command configured. Set DEVSWARM_E2E_CMD or gates.e2e.command.",
+                    required=required,
+                )
+            elif gate.type == "builtin_security_scan" or gate_name == "security":
                 # Builtin Security Scan
                 sec_errors: list[str] = []
                 # Scan modified files, or recursively scan all non-ignored repo source files on cumulative check
@@ -289,11 +311,13 @@ class GateRunner:
                     stderr="\n".join(sec_errors) if sec_errors else "",
                     duration_s=gate_duration,
                     error_message=None if passed else f"Security violations: {sec_errors[0]}",
-                    required=gate.required,
+                    required=required,
                 )
             else:
                 # Command gate executed inside sandbox
-                cmd = e2e_override or self._resolve_gate_command(gate_name, gate.command, stack, worktree_path, files_arg, test_scope)
+                cmd = e2e_command if is_e2e else self._resolve_gate_command(
+                    gate_name, gate.command, stack, worktree_path, files_arg, test_scope
+                )
                 if cmd is None:
                     res = GateResult(
                         name=gate_name,
@@ -304,7 +328,7 @@ class GateRunner:
                         stderr="",
                         duration_s=0.0,
                         error_message=None,
-                        required=gate.required,
+                        required=required,
                     )
                     if gate_name == "compile":
                         web_errs = self._check_web_syntax(worktree_path, files)
@@ -314,7 +338,7 @@ class GateRunner:
                             res.stderr = "\n".join(web_errs)
                             res.error_message = f"Web syntax validation failed: {web_errs[0]}"
                     suite_results[gate_name] = res
-                    if gate.required and not res.passed:
+                    if required and not res.passed:
                         all_passed = False
                         failing_gates.append(gate_name)
                     continue
@@ -364,17 +388,17 @@ class GateRunner:
                     stderr=stderr_text,
                     duration_s=gate_duration,
                     error_message=error_msg,
-                    required=gate.required,
+                    required=required,
                 )
 
             suite_results[gate_name] = res
 
-            if gate.required and not res.passed:
+            if required and not res.passed:
                 all_passed = False
                 failing_gates.append(gate_name)
 
             # In mixed-stack repos (e.g. Python API + Node web frontend), also execute secondary stack checks
-            if gate.type != "builtin_security_scan" and gate_name != "security" and not e2e_override:
+            if not is_e2e and gate.type != "builtin_security_scan" and gate_name != "security":
                 for extra_stack in stacks[1:]:
                     extra_cmd = self._resolve_gate_command(gate_name, gate.command, extra_stack, worktree_path, files_arg, test_scope)
                     if not extra_cmd:

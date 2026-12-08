@@ -33,7 +33,7 @@ gates:
   e2e:
     enabled: false
     required: false
-    description: "Optional live E2E / browser / runtime verification command"
+    description: "Run end-to-end checks on the integrated candidate"
     command: ""
     timeout_s: 60.0
 

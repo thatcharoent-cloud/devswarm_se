@@ -71,6 +71,7 @@ def test_pr_generator_produces_valid_markdown(tmp_path: Path) -> None:
     # Tables
     assert "| `task-1` | `backend` | `done` | `calc.py` | Implement multiply |" in content
     assert "| `compile` | ✅ PASSED | Yes | 0.20s |" in content
+    assert "| `e2e` | Not run | No |" in content
 
     # Reviewer
     assert "APPROVE" in content

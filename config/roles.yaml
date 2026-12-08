@@ -123,7 +123,7 @@ roles:
       - "*"
     allowed_tools: ["read_file", "list_dir", "search", "write_file", "edit_file", "run_command", "web_search", "fetch_page", "search_docs"]
     default_write_scope: ["tests/**", "test_*.py", "*_test.py"]
-    command_allowlist: ["pytest", "python", "python3"]
+    command_allowlist: ["pytest", "python", "python3", "npm", "node"]
     max_turns: 20
     max_tool_calls: 35
     token_budget: 35000

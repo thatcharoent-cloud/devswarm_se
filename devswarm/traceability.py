@@ -29,6 +29,7 @@ class TraceabilityRecord:
     category: str = "functional"
     doc_deliverable: str = ""
     doc_owner: str = ""
+    requires_e2e: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -41,6 +42,7 @@ class TraceabilityRecord:
             "category": self.category,
             "doc_deliverable": self.doc_deliverable,
             "doc_owner": self.doc_owner,
+            "requires_e2e": self.requires_e2e,
         }
 
 
@@ -75,6 +77,7 @@ class TraceabilityMatrix:
                 category=str(getattr(ac, "category", "functional") or "functional"),
                 doc_deliverable=str(getattr(ac, "doc_deliverable", "") or ""),
                 doc_owner=str(getattr(ac, "doc_owner", "") or ""),
+                requires_e2e=ac.verification_method.strip().casefold().startswith("browser e2e"),
             )
             records[ac.id] = rec
 
@@ -138,9 +141,12 @@ class TraceabilityMatrix:
 
         return "PASS" if saw_pass else "MISSING"
 
-    def update_test_results(self, test_output: str, exit_code: int) -> None:
+    def update_test_results(
+        self, test_output: str, exit_code: int, *, e2e_output: str = "", e2e_passed: bool = True
+    ) -> None:
         """Update pass/fail status per AC based strictly on observed test execution evidence."""
         lines = test_output.splitlines()
+        e2e_lines = e2e_output.splitlines()
         for rec in self.records.values():
             if rec.waived:
                 rec.status = "WAIVED"
@@ -148,6 +154,16 @@ class TraceabilityMatrix:
 
             if not rec.tests:
                 rec.status = "PENDING"
+                continue
+
+            if rec.requires_e2e:
+                outcomes = [self._classify_test_in_output(t, e2e_lines, e2e_output) for t in rec.tests]
+                if "FAIL" in outcomes:
+                    rec.status = "FAIL"
+                elif e2e_passed and all(outcome == "PASS" for outcome in outcomes):
+                    rec.status = "PASS"
+                else:
+                    rec.status = "PENDING"
                 continue
 
             if exit_code == 5:
@@ -211,7 +227,8 @@ class TraceabilityMatrix:
                 status_icon = "⏳ `PENDING`"
 
             doc_note = f" *(Owner: `{rec.doc_owner}`, Path: `{rec.doc_deliverable}`)*" if (rec.category == "documentation" and (rec.doc_owner or rec.doc_deliverable)) else ""
-            lines.append(f"| `{rec.ac_id}` | `{rec.category}` | {rec.description}{doc_note} | {tasks_str} | {tests_str} | {status_icon} |")
+            evidence_note = " *(Browser E2E)*" if rec.requires_e2e else ""
+            lines.append(f"| `{rec.ac_id}` | `{rec.category}` | {rec.description}{doc_note}{evidence_note} | {tasks_str} | {tests_str} | {status_icon} |")
 
         counts = self.summary_counts()
         lines.append("")
