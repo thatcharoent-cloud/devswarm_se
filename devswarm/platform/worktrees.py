@@ -273,10 +273,19 @@ class WorktreeManager:
 
         worktree_dir.parent.mkdir(parents=True, exist_ok=True)
 
-        # Check if task branch exists; if not, branch from integration_branch
+        # Check if task branch exists; if missing or strictly behind integration_branch
+        # (no unmerged task commits), align it to integration_branch so resumed/retried
+        # tasks do not run against stale pre-cleanup/pre-merge snapshots.
         rc, _, _ = self._run_git(["rev-parse", "--verify", task_branch], check=False)
         if rc != 0:
             self._run_git(["branch", task_branch, self.integration_branch])
+        else:
+            anc_rc, _, _ = self._run_git(
+                ["merge-base", "--is-ancestor", task_branch, self.integration_branch],
+                check=False,
+            )
+            if anc_rc == 0:
+                self._run_git(["branch", "-f", task_branch, self.integration_branch])
 
         # Create git worktree
         self._run_git(["worktree", "add", str(worktree_dir), task_branch])

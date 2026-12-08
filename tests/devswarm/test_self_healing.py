@@ -21,6 +21,7 @@ from devswarm.self_healing import (
     CloudEscalationHandler,
     TaskAttempt,
     TaskAttemptManager,
+    extract_failed_test_paths,
     extract_failure_diagnostics,
 )
 from devswarm.traceability import TraceabilityMatrix, TraceabilityRecord
@@ -456,4 +457,28 @@ async def test_orchestrator_qa_post_pass(tmp_path: Path) -> None:
     assert res_suite is not None
     assert (repo_dir / "tests/test_edge_cases.py").exists()
     assert "test_zero_multiply" in (repo_dir / "tests/test_edge_cases.py").read_text(encoding="utf-8")
+
+
+def test_task_attempt_manager_detects_stagnant_gate_failures() -> None:
+    """Identical failing test sets across 3 consecutive attempts trigger stagnant plateau detection."""
+    mgr = TaskAttemptManager()
+    diag = (
+        "### Automated Test Failures:\n"
+        "Failing tests:\n"
+        "- FAILED tests/test_old.py::test_repr - AssertionError\n"
+        "- FAILED tests/test_self.py::test_count - AssertionError\n"
+    )
+    mgr.record_attempt("T1", ["calculator.py"], False, "Quality Gates FAILED (test) in 1.13s", diag)
+    mgr.record_attempt("T1", ["calculator.py"], False, "Quality Gates FAILED (test) in 1.25s", diag)
+    assert mgr.has_stagnant_gate_failures("T1", min_identical=3) is False
+
+    mgr.record_attempt("T1", ["calculator.py"], False, "Quality Gates FAILED (test) in 1.19s", diag)
+    assert mgr.has_stagnant_gate_failures("T1", min_identical=3) is True
+    assert extract_failed_test_paths(diag) == ["tests/test_old.py", "tests/test_self.py"]
+
+    # If a different test fails next, streak breaks cleanly
+    other_diag = "- FAILED tests/test_other.py::test_new - AssertionError\n"
+    mgr.record_attempt("T1", ["calculator.py"], False, "Quality Gates FAILED (test) in 1.10s", other_diag)
+    assert mgr.has_stagnant_gate_failures("T1", min_identical=3) is False
+
 

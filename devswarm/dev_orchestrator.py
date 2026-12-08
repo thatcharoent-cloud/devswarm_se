@@ -20,6 +20,8 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -71,7 +73,11 @@ from devswarm.tools.repo_map import generate_repo_map
 from devswarm.self_healing import TaskAttemptManager, CloudEscalationHandler, extract_failure_diagnostics
 from devswarm.scheduler import TwoPoolScheduler
 from devswarm.platform.budget import CloudBudgetTracker
-from devswarm.platform.outbound_filter import CloudGateway, OutboundFilter
+from devswarm.platform.outbound_filter import (
+    CloudGateway,
+    OutboundFilter,
+    SecurityPolicyViolationError,
+)
 from devswarm.providers.registry import ProviderRegistry
 from devswarm.providers.base import BaseProvider, ChatMessage
 from devswarm.traceability import TraceabilityMatrix
@@ -580,7 +586,18 @@ class DevOrchestrator:
 
     async def execute_run(self) -> int:
         """Execute the full devswarm workflow: clarify, plan, schedule, and merge."""
-        return await self._execute_run_inner()
+        try:
+            return await self._execute_run_inner()
+        except SecurityPolicyViolationError as exc:
+            logger.error("Outbound security policy blocked execution: %s", exc)
+            self.event_log.emit("run_failed", args={"error": str(exc)})
+            print(f"\n❌ Outbound policy blocked: {exc}", file=sys.stderr)
+            if "--cloud-sees-code" in str(exc):
+                print(
+                    f"   Re-run with: python main.py --resume {self.run_id} --repo {self.repo_path} --cloud-sees-code",
+                    file=sys.stderr,
+                )
+            return 1
 
     async def _execute_run_inner(self) -> int:
         self.kill_switch.check()
@@ -612,6 +629,18 @@ class DevOrchestrator:
             if self._initial_base_commit:
                 self.worktrees.base_commit = self._initial_base_commit
             self.worktrees.setup_integration_branch(allow_dirty_on_resume=is_resume)
+            if not is_resume:
+                pre_tests = self._list_tracked_test_files()
+                if pre_tests:
+                    sample = ", ".join(pre_tests[:5]) + ("..." if len(pre_tests) > 5 else "")
+                    print(
+                        f"⚠️ Pre-existing test files detected ({len(pre_tests)}: {sample}). "
+                        "Cumulative quality gates will run all repository tests."
+                    )
+                    self.event_log.emit(
+                        "preexisting_tests_detected",
+                        args={"count": len(pre_tests), "files": pre_tests[:20]},
+                    )
         except Exception as exc:
             logger.error("Git repo check failed: %s", exc)
             self.event_log.emit("run_failed", args={"error": str(exc)})
@@ -914,6 +943,23 @@ class DevOrchestrator:
                         gate_summary=gate_res.summary,
                         diagnostics=diag,
                     )
+                    if not gate_res.passed and self.attempt_manager.has_stagnant_gate_failures(
+                        current_task.id, min_identical=3
+                    ):
+                        logger.warning(
+                            "Task %s hit identical gate failures across 3 consecutive attempts; halting local repair loop early.",
+                            current_task.id,
+                        )
+                        self.event_log.emit(
+                            "repair_stagnant_break",
+                            task_id=current_task.id,
+                            role=current_task.role,
+                            args={"attempt": local_attempt, "summary": gate_res.summary},
+                        )
+                        print(
+                            f"⚠️ Task [{current_task.id}] hit identical gate failures 3 times consecutively; stopping local repairs early."
+                        )
+                        break
                     local_attempt += 1
 
                 # Optional Cloud Escalation if still failing
@@ -1545,9 +1591,39 @@ class DevOrchestrator:
         # If every existing test belongs to unfinished tasks, return [] to skip intermediate pytest
         return [] if deferred_tests else None
 
+    def _list_tracked_test_files(self) -> list[str]:
+        """List tracked test files already present in repo_path at run start."""
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self.repo_path), "ls-files"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return []
+            test_files: list[str] = []
+            for raw in proc.stdout.splitlines():
+                rel = raw.strip()
+                if not rel:
+                    continue
+                name = Path(rel).name
+                if rel.startswith("tests/") or name.startswith("test_") or name.endswith("_test.py"):
+                    test_files.append(rel)
+            return test_files
+        except Exception:
+            return []
+
     async def _try_auto_replan(self, failed_task: SwarmTask, failure_reason: str) -> bool:
         """Attempt once to dynamically split a failed task into two smaller subtasks."""
         if self.mock_mode or "_part" in failed_task.id:
+            return False
+        if failed_task.id.startswith("review_fix_") and "Quality gates failed" in failure_reason:
+            logger.info(
+                "Skipping auto-replan for remediation task %s after exhausting gate repair attempts.",
+                failed_task.id,
+            )
             return False
         if not isinstance(self.client, BaseProvider):
             return False

@@ -117,6 +117,26 @@ def extract_failure_diagnostics(gate_result: QualityGateResult, max_chars: int =
     )
 
 
+def extract_failed_test_paths(text: str) -> list[str]:
+    """Extract unique failing test file paths from pytest output or diagnostics."""
+    matches = re.findall(r"FAILED\s+([^\s:]+)::", text or "")
+    seen: list[str] = []
+    for path in matches:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def _normalize_failure_signature(gate_summary: str, diagnostics: str) -> str:
+    """Build a timing-invariant failure signature to detect stagnant repair loops."""
+    norm_summary = re.sub(r"\s+in\s+\d+(?:\.\d+)?s\b", "", (gate_summary or "").strip())
+    failed_nodes = sorted(set(re.findall(r"FAILED\s+([^\s]+)", diagnostics or "")))
+    if failed_nodes:
+        return f"{norm_summary}|" + ",".join(failed_nodes)
+    norm_diag = re.sub(r"\s+", " ", (diagnostics or "").strip())[:300]
+    return f"{norm_summary}|{norm_diag}" if (norm_summary or norm_diag) else ""
+
+
 class TaskAttemptManager:
     """Tracks full attempt history per task across fix loops."""
 
@@ -154,6 +174,17 @@ class TaskAttemptManager:
 
     def attempt_count(self, task_id: str) -> int:
         return len(self.attempts_by_task.get(task_id, []))
+
+    def has_stagnant_gate_failures(self, task_id: str, min_identical: int = 3) -> bool:
+        """Return True when recent failed attempts repeat the exact same failure signature."""
+        history = self.attempts_by_task.get(task_id, [])
+        if len(history) < min_identical:
+            return False
+        recent = history[-min_identical:]
+        if any(a.gate_passed for a in recent):
+            return False
+        sigs = [_normalize_failure_signature(a.gate_summary, a.diagnostics) for a in recent]
+        return bool(sigs[0]) and all(s == sigs[0] for s in sigs)
 
 
 class CloudEscalationHandler:

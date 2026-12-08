@@ -123,3 +123,68 @@ def test_remediation_subtasks_from_auto_replan_drain_before_finalize(
     assert review_calls["count"] == 2
     assert orch.task_queue.is_finished()
     assert orch.task_queue.get_task("review_fix_1_part1").state == TaskState.DONE
+
+
+def test_review_fix_skips_auto_replan_on_gate_failure(tmp_path: Path) -> None:
+    """review_fix_* tasks must not split into _part1/_part2 after exhausting quality-gate repairs."""
+    from devswarm.providers.mock_provider import MockProvider
+
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_legacy.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+
+    import subprocess
+
+    subprocess.run(["git", "-C", str(repo), "add", "tests/test_legacy.py"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "Add legacy test"], check=True)
+
+    orch = DevOrchestrator(
+        repo_path=repo,
+        goal="Fix bug",
+        sandbox=MockSandbox(),
+        swarm_dir=tmp_path / ".swarm",
+        client=MockProvider(name="openai"),
+    )
+    assert "tests/test_legacy.py" in orch._list_tracked_test_files()
+
+    rem_task = SwarmTask(
+        id="review_fix_1",
+        title="Address peer review findings",
+        role="backend",
+        description="Fix failing tests",
+        write_scope=["app.py"],
+    )
+    did_replan = asyncio.run(orch._try_auto_replan(rem_task, "Quality gates failed: exit code 1"))
+    assert did_replan is False
+
+
+def test_execute_run_catches_security_policy_violation(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Missing --cloud-sees-code during cloud review returns exit code 1 with a clear hint."""
+    from devswarm.platform.outbound_filter import SecurityPolicyViolationError
+
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    orch = DevOrchestrator(
+        repo_path=repo,
+        goal="Fix bug",
+        sandbox=MockSandbox(),
+        swarm_dir=tmp_path / ".swarm",
+        mock_mode=True,
+    )
+
+    async def fake_inner() -> int:
+        raise SecurityPolicyViolationError(
+            "Role 'reviewer' attempted to send 'diffs' to cloud without --cloud-sees-code flag."
+        )
+
+    monkeypatch.setattr(orch, "_execute_run_inner", fake_inner)
+    rc = asyncio.run(orch.execute_run())
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert "--cloud-sees-code" in captured.err
+    events_path = orch.run_dir / "events.jsonl"
+    assert "run_failed" in events_path.read_text(encoding="utf-8")
+
+

@@ -169,3 +169,38 @@ def test_worktree_ensure_clean_repo_allow_dirty_on_resume(tmp_path):
     assert res.stdout.strip() == ""
 
 
+def test_create_task_worktree_fast_forwards_stale_branch_behind_integration(tmp_path):
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    swarm_dir = tmp_path / "swarm_meta"
+    init_test_git_repo(repo_dir)
+
+    manager = WorktreeManager(repo_path=repo_dir, run_id="run-004", swarm_dir=swarm_dir)
+    manager.setup_integration_branch()
+
+    # Create task worktree before integration branch advances, then tear down worktree
+    # without committing to task branch (simulating failed/timed-out task).
+    session1 = manager.create_task_worktree("task-retry")
+    assert not (session1.worktree_path / "cleanup.txt").exists()
+    manager.remove_worktree("task-retry")
+
+    # Advance integration branch (e.g. upstream merge or manual cleanup commit)
+    subprocess.run(["git", "checkout", "swarm/run-004"], cwd=str(repo_dir), check=True, capture_output=True)
+    (repo_dir / "cleanup.txt").write_text("clean\n", encoding="utf-8")
+    subprocess.run(["git", "add", "cleanup.txt"], cwd=str(repo_dir), check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "Cleanup commit"], cwd=str(repo_dir), check=True, capture_output=True)
+
+    # Recreating the task worktree must advance the stale task branch to integration HEAD
+    session2 = manager.create_task_worktree("task-retry")
+    assert (session2.worktree_path / "cleanup.txt").exists()
+
+    # If the task branch has an unmerged commit, recreating its worktree preserves it
+    (session2.worktree_path / "wip.txt").write_text("wip\n", encoding="utf-8")
+    manager.commit_changes("task-retry", "Unmerged checkpoint")
+    manager.remove_worktree("task-retry")
+    session3 = manager.create_task_worktree("task-retry")
+    assert (session3.worktree_path / "wip.txt").exists()
+    manager.cleanup_all()
+
+
+
