@@ -165,16 +165,24 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <script>
     let currentRun = null;
     let currentTab = 'pr';
+    function esc(value) {
+      return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
     async function loadRuns() {
       const res = await fetch('/api/runs');
       const runs = await res.json();
       const el = document.getElementById('runs');
       if (!runs.length) { el.innerHTML = '<p style="color:var(--muted)">No runs yet.</p>'; return; }
       el.innerHTML = runs.map(r => `
-        <div class="run-item ${currentRun === r.run_id ? 'active' : ''}" onclick="selectRun('${r.run_id}')">
-          <div class="run-id">${r.run_id}</div>
-          <div class="run-goal">${r.goal || 'No goal'}</div>
-          <div style="margin-top:8px;font-size:11px;color:var(--muted)">Tasks: ${r.done_tasks}/${r.total_tasks} ${r.has_pr ? '• PR Ready' : ''}</div>
+        <div class="run-item ${currentRun === r.run_id ? 'active' : ''}" data-select-run="${esc(r.run_id)}">
+          <div class="run-id">${esc(r.run_id)}</div>
+          <div class="run-goal">${esc(r.goal || 'No goal')}</div>
+          <div style="margin-top:8px;font-size:11px;color:var(--muted)">Tasks: ${esc(r.done_tasks)}/${esc(r.total_tasks)} ${r.has_pr ? '• PR Ready' : ''}</div>
         </div>
       `).join('');
       if (!currentRun && runs.length) selectRun(runs[0].run_id);
@@ -184,33 +192,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const res = await fetch('/api/runs/' + encodeURIComponent(id));
       const d = await res.json();
       const rows = (d.tasks || []).map(t => `
-        <tr><td><code>${t.id}</code></td><td>${t.role}</td><td><span class="badge ${t.state}">${t.state}</span></td><td>${t.title}</td></tr>
+        <tr><td><code>${esc(t.id)}</code></td><td>${esc(t.role)}</td><td><span class="badge ${esc(t.state)}">${esc(t.state)}</span></td><td>${esc(t.title)}</td></tr>
       `).join('');
       const artifactMap = { pr: d.pr_md, spec: d.spec_md, arch: d.architecture_md };
       const content = artifactMap[currentTab] || 'No artifact generated yet.';
       const rd = d.readiness || {};
-      const stateText = rd.state ? `Readiness: <strong>${rd.state}</strong> | Candidate: <code>${(rd.candidate_sha||'').slice(0,12)}</code> | Base: <code>${(rd.base_sha||'').slice(0,12)}</code>` : 'No verification record yet.';
-      const blockersHtml = (rd.blockers && rd.blockers.length) ? `<div style="margin:10px 0;padding:10px;border:1px solid var(--err);border-radius:6px;font-size:12px;color:var(--err)">Blockers:<br>${rd.blockers.map(b => '• ' + b).join('<br>')}</div>` : '';
+      const stateText = rd.state ? `Readiness: <strong>${esc(rd.state)}</strong> | Candidate: <code>${esc((rd.candidate_sha||'').slice(0,12))}</code> | Base: <code>${esc((rd.base_sha||'').slice(0,12))}</code>` : 'No verification record yet.';
+      const blockersHtml = (rd.blockers && rd.blockers.length) ? `<div style="margin:10px 0;padding:10px;border:1px solid var(--err);border-radius:6px;font-size:12px;color:var(--err)">Blockers:<br>${rd.blockers.map(b => '• ' + esc(b)).join('<br>')}</div>` : '';
       document.getElementById('detail').innerHTML = `
-        <h2 style="margin:0 0 6px">${d.run_id}</h2>
-        <div style="color:var(--muted);font-size:14px">${(d.manifest && d.manifest.goal) || ''}</div>
+        <h2 style="margin:0 0 6px">${esc(d.run_id)}</h2>
+        <div style="color:var(--muted);font-size:14px">${esc((d.manifest && d.manifest.goal) || '')}</div>
         <div style="margin-top:8px;font-size:12px;color:var(--muted)">${stateText}</div>
         ${blockersHtml}
         <div class="toolbar">
-          <button onclick="action('approve-spec')" ${d.spec_approved ? 'disabled' : ''}>${d.spec_approved ? 'Spec Approved ✓' : 'Approve Spec (Gate 1)'}</button>
-          <button onclick="action('approve-design')" ${d.design_approved ? 'disabled' : ''}>${d.design_approved ? 'Design Approved ✓' : 'Approve Design (Gate 2)'}</button>
-          <button onclick="action('approve')" ${(rd.state === 'merge-ready' && !d.approved) ? '' : 'disabled'}>Approve & Merge PR</button>
-          <button class="secondary" onclick="action('approve', {risk_decision:'accepted'})" ${rd.state === 'verified' ? '' : 'disabled'}>Accept High-Risk & Merge</button>
-          <button class="secondary" onclick="action('reject', {reason:'Rejected via Dashboard'})" ${d.rejected ? 'disabled' : ''}>Reject PR</button>
-          <button class="secondary" onclick="selectRun('${d.run_id}')">Refresh</button>
+          <button data-action="approve-spec" ${d.spec_approved ? 'disabled' : ''}>${d.spec_approved ? 'Spec Approved ✓' : 'Approve Spec (Gate 1)'}</button>
+          <button data-action="approve-design" ${d.design_approved ? 'disabled' : ''}>${d.design_approved ? 'Design Approved ✓' : 'Approve Design (Gate 2)'}</button>
+          <button data-action="approve" ${(rd.state === 'merge-ready' && !d.approved) ? '' : 'disabled'}>Approve & Merge PR</button>
+          <button class="secondary" data-action="approve" data-risk="accepted" ${rd.state === 'verified' ? '' : 'disabled'}>Accept High-Risk & Merge</button>
+          <button class="secondary" data-action="reject" ${d.rejected ? 'disabled' : ''}>Reject PR</button>
+          <button class="secondary" data-refresh-run="${esc(d.run_id)}">Refresh</button>
         </div>
         <table><thead><tr><th>ID</th><th>Role</th><th>State</th><th>Title</th></tr></thead><tbody>${rows}</tbody></table>
         <div class="tabs">
-          <button class="${currentTab==='pr'?'':'secondary'}" onclick="currentTab='pr';selectRun('${d.run_id}')">PR.md</button>
-          <button class="${currentTab==='spec'?'':'secondary'}" onclick="currentTab='spec';selectRun('${d.run_id}')">spec.md</button>
-          <button class="${currentTab==='arch'?'':'secondary'}" onclick="currentTab='arch';selectRun('${d.run_id}')">architecture.md</button>
+          <button class="${currentTab==='pr'?'':'secondary'}" data-tab="pr" data-refresh-run="${esc(d.run_id)}">PR.md</button>
+          <button class="${currentTab==='spec'?'':'secondary'}" data-tab="spec" data-refresh-run="${esc(d.run_id)}">spec.md</button>
+          <button class="${currentTab==='arch'?'':'secondary'}" data-tab="arch" data-refresh-run="${esc(d.run_id)}">architecture.md</button>
         </div>
-        <pre>${content.replace(/</g,'&lt;')}</pre>
+        <pre>${esc(content)}</pre>
       `;
     }
     async function action(act, extra) {
@@ -226,6 +234,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       loadRuns();
       selectRun(currentRun);
     }
+    document.getElementById('runs').addEventListener('click', (ev) => {
+      const card = ev.target && ev.target.closest ? ev.target.closest('[data-select-run]') : null;
+      if (card) selectRun(card.getAttribute('data-select-run'));
+    });
+    document.getElementById('detail').addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!btn || btn.disabled) return;
+      const act = btn.getAttribute('data-action');
+      if (act) {
+        const extra = act === 'reject'
+          ? { reason: 'Rejected via Dashboard' }
+          : (btn.getAttribute('data-risk') ? { risk_decision: btn.getAttribute('data-risk') } : {});
+        action(act, extra);
+        return;
+      }
+      const tab = btn.getAttribute('data-tab');
+      if (tab) currentTab = tab;
+      const runId = btn.getAttribute('data-refresh-run');
+      if (runId) selectRun(runId);
+    });
     loadRuns();
   </script>
 </body>

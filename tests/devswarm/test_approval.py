@@ -330,3 +330,15 @@ def test_reject_run_preserves_branch(tmp_path: Path) -> None:
     calc_content = (repo_dir / "calc.py").read_text(encoding="utf-8")
     assert "def mul(a, b):" not in calc_content
 
+
+def test_dashboard_html_escapes_goal_tags_and_uses_delegated_clicks() -> None:
+    """Dashboard HTML must escape goal/task strings and bind delegated click listeners so <script> in goals cannot swallow buttons."""
+    from devswarm.dashboard import DASHBOARD_HTML
+
+    assert "function esc(" in DASHBOARD_HTML
+    assert "${esc(r.goal" in DASHBOARD_HTML
+    assert "${esc((d.manifest && d.manifest.goal)" in DASHBOARD_HTML
+    assert "data-select-run=" in DASHBOARD_HTML
+    assert "addEventListener('click'" in DASHBOARD_HTML
+    assert 'onclick="selectRun(' not in DASHBOARD_HTML
+
