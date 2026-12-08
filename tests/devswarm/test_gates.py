@@ -317,3 +317,30 @@ async def test_gates_catch_broken_inline_html_script_syntax(tmp_path: Path) -> N
     )
     res_good = await runner.run_suite(worktree_dir=repo_dir, modified_files=["static/good.html"])
     assert res_good.passed is True
+
+
+def test_vanilla_static_js_without_package_json_does_not_trigger_npm_test(tmp_path: Path) -> None:
+    """Plain static/*.js in a Python project must not resolve to 'npm test' without package.json."""
+    repo = tmp_path / "calc"
+    (repo / "static").mkdir(parents=True)
+    (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (repo / "static" / "app.js").write_text("const token = btn.dataset.value;\n", encoding="utf-8")
+
+    stacks = GateRunner._detect_project_stacks(repo, ["static/index.html", "static/app.js"], [])
+    assert stacks == ["python"]
+    assert GateRunner._resolve_gate_command("test", "npm test", "node", repo, ".", None) is None
+
+
+def test_security_scanner_ignores_normal_js_token_variables(tmp_path: Path) -> None:
+    """Scanner must not flag DOM/parser variable expressions like 'token = btn.dataset.value'."""
+    scanner = BuiltinSecurityScanner()
+    js_file = tmp_path / "app.js"
+    js_file.write_text(
+        "const token = btn.dataset.value;\nconst auth = state.isReady;\n",
+        encoding="utf-8",
+    )
+    assert scanner.scan_file_for_secrets(js_file) == []
+
+    leak = tmp_path / "leak.js"
+    leak.write_text("const token = 'abcdefgh12345678';\n", encoding="utf-8")
+    assert len(scanner.scan_file_for_secrets(leak)) == 1

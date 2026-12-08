@@ -26,7 +26,9 @@ logger = logging.getLogger(__name__)
 # Patterns matching secrets and API credentials
 SECRET_PATTERNS = [
     re.compile(r"sk-[a-zA-Z0-9_\-]{20,}"),                                    # OpenAI / standard API keys
-    re.compile(r"(?i)(api[_-]?key|secret|password|bearer|auth|token)\s*[:=]\s*['\"]?([a-zA-Z0-9_\-\.\/+=]{8,})['\"]?"),
+    re.compile(r"(?i)\b(api[_-]?key|secret|password|auth[_-]?token|access[_-]?token)\s*[:=]\s*(['\"][a-zA-Z0-9_\-\.\/+=]{8,}['\"]|[a-zA-Z0-9_\-\/+=]{8,})"),
+    re.compile(r"(?i)\b(bearer)\s+([a-zA-Z0-9_\-\.\/+=]{8,})"),
+    re.compile(r"(?i)\b(token|auth)\s*[:=]\s*['\"]([a-zA-Z0-9_\-\/+=]{10,})['\"]"),
     re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]+?-----END [A-Z ]+PRIVATE KEY-----"),
     re.compile(r"ghp_[a-zA-Z0-9]{36}"),                                       # GitHub token
 ]
@@ -39,8 +41,8 @@ def redact_secrets(data: Any) -> Any:
     if isinstance(data, str):
         redacted = data
         for pattern in SECRET_PATTERNS:
-            if pattern.pattern.startswith("(?i)"):
-                # Capturing group pattern: keep the key name, redact the secret value
+            if pattern.groups >= 2:
+                # Keeping group 1 label while redacting the secret value
                 redacted = pattern.sub(r"\1: [REDACTED_SECRET]", redacted)
             else:
                 redacted = pattern.sub("[REDACTED_SECRET]", redacted)

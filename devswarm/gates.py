@@ -542,7 +542,7 @@ class GateRunner:
             (worktree_path / marker).exists() for marker in ("pyproject.toml", "requirements.txt", "pytest.ini", "setup.py")
         )
         has_node = (worktree_path / "package.json").exists() or any(
-            f.endswith((".ts", ".tsx", ".js", ".jsx")) for f in files
+            f.endswith((".ts", ".tsx", ".jsx")) for f in files
         )
         has_go = (worktree_path / "go.mod").exists() or any(f.endswith(".go") for f in files)
         has_rust = (worktree_path / "Cargo.toml").exists() or any(f.endswith(".rs") for f in files)
@@ -563,7 +563,7 @@ class GateRunner:
         if py_files:
             return "python"
         if (worktree_path / "package.json").exists() or any(
-            f.endswith((".ts", ".tsx", ".js", ".jsx")) for f in files
+            f.endswith((".ts", ".tsx", ".jsx")) for f in files
         ):
             return "node"
         if (worktree_path / "go.mod").exists() or any(f.endswith(".go") for f in files):
@@ -609,6 +609,8 @@ class GateRunner:
                 "test": "cargo test",
             },
         }
+        if stack == "node" and not (worktree_path / "package.json").exists() and gate_name in ("lint", "test"):
+            return None
         if stack in stack_commands and gate_name in stack_commands[stack]:
             return stack_commands[stack][gate_name]
         return default_command.replace("{files}", files_arg) or None
