@@ -471,6 +471,12 @@ async def async_main(args: argparse.Namespace) -> int:
         if g_path.exists():
             goal = g_path.read_text(encoding="utf-8").strip()
 
+    if args.resume:
+        resume_dir = Path(".swarm/runs") / args.resume
+        if not resume_dir.exists() or not (resume_dir / "manifest.json").exists():
+            print(f"❌ Error: Swarm run '{args.resume}' not found in {resume_dir.parent}.", file=sys.stderr)
+            return 1
+
     if not goal and not args.resume:
         print("❌ Error: A development goal (e.g. --goal \"...\" or file) is required.", file=sys.stderr)
         print("   Usage: python main.py --repo <path> --goal \"<description>\"", file=sys.stderr)

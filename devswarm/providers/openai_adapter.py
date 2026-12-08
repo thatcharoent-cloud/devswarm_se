@@ -173,6 +173,13 @@ class OpenAICompatibleAdapter(BaseProvider):
         if max_tokens:
             payload["max_tokens"] = max_tokens
 
+        is_openrouter = self.name.lower() == "openrouter" or "openrouter.ai" in self.base_url.lower()
+        if is_openrouter and caps.get("thinking"):
+            if not thinking:
+                payload["reasoning"] = {"effort": "low"}
+            elif max_tokens:
+                payload["reasoning"] = {"max_tokens": max(512, min(max_tokens // 2, 4096))}
+
         url = f"{self.base_url}/chat/completions"
 
         last_exc: Exception | None = None
@@ -229,6 +236,14 @@ class OpenAICompatibleAdapter(BaseProvider):
                             )
                             payload["response_format"] = {"type": "json_object"}
                             continue
+
+                    if status == 400 and "reasoning" in payload and "reasoning" in body_text.lower():
+                        logger.info(
+                            "Provider %s rejected reasoning parameter; retrying without it",
+                            self.name,
+                        )
+                        payload.pop("reasoning", None)
+                        continue
 
                     if status == 429:
                         # Rate limit: inspect Retry-After
@@ -317,7 +332,13 @@ class OpenAICompatibleAdapter(BaseProvider):
 
         msg = choices[0].get("message", {})
         content = msg.get("content") or ""
-        thinking = msg.get("reasoning_content") or ""
+        thinking = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        if choices[0].get("finish_reason") == "length" and not content and not msg.get("tool_calls"):
+            logger.warning(
+                "Provider %s returned empty content with finish_reason=length (thinking=%d chars).",
+                self.name,
+                len(thinking),
+            )
 
         # Extract tool calls
         normalized_tools: list[ToolCall] = []

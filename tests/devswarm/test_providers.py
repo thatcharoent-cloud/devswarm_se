@@ -204,6 +204,57 @@ async def test_openai_adapter_errors_and_rate_limit(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_openrouter_reasoning_controls_and_400_fallback(monkeypatch):
+    catalog = {
+        "anthropic/claude-sonnet-5.5": {
+            "provider": "openrouter",
+            "capabilities": {"tools": True, "json_schema": True, "thinking": True},
+        }
+    }
+    adapter = OpenAICompatibleAdapter(
+        name="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        api_key="sk-or-test",
+        max_retries=1,
+        models_catalog=catalog,
+    )
+    seen_payloads = []
+
+    async def fake_post(self, url, **kwargs):
+        seen_payloads.append(dict(kwargs["json"]))
+        if len(seen_payloads) == 1:
+            return httpx.Response(400, text="Unknown parameter: reasoning")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "stop", "message": {"content": "{\"ok\": true}", "reasoning": "brief"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    resp = await adapter.chat(
+        model="anthropic/claude-sonnet-5.5",
+        messages=[ChatMessage(role="user", content="Hi")],
+        thinking=False,
+        max_tokens=4096,
+    )
+    assert seen_payloads[0]["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in seen_payloads[1]
+    assert resp.content == '{"ok": true}'
+    assert resp.thinking == "brief"
+
+    seen_payloads.clear()
+    await adapter.chat(
+        model="anthropic/claude-sonnet-5.5",
+        messages=[ChatMessage(role="user", content="Hi")],
+        thinking=True,
+        max_tokens=4096,
+    )
+    assert seen_payloads[0]["reasoning"] == {"max_tokens": 2048}
+
+
+@pytest.mark.asyncio
 async def test_anthropic_adapter_message_conversion_and_success(monkeypatch):
     adapter = AnthropicAdapter(
         base_url="https://api.anthropic.com/v1",

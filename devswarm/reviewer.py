@@ -124,7 +124,7 @@ class SwarmReviewer:
         budget: SwarmBudget | None = None,
         event_log: EventLog | None = None,
         reviewer_model: str | None = None,
-        default_model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        default_model: str = "deepseek/deepseek-v4.1-flash",
         num_ctx: int = 16384,
         cloud_gateway: Any = None,
         run_id: str = "",

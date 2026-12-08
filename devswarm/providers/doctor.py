@@ -223,10 +223,10 @@ class ProvidersDoctor:
         results: list[ProviderCheckResult] = []
 
         # Iterate active/hybrid roles
-        roles_to_check = ["pm", "architect", "qa", "backend", "tester", "reviewer"]
+        roles_to_check = ["pm", "architect", "qa", "backend", "frontend", "tester", "reviewer"]
         for role_name in roles_to_check:
             r_cfg = self.registry.roles_config.get(role_name, {})
-            prov_name = r_cfg.get("provider", os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow"))
+            prov_name = r_cfg.get("provider", os.getenv("ORCHESTRATOR_PROVIDER", "openrouter"))
             model_name = r_cfg.get("model", "")
             if model_name == "<set model id>" or not model_name:
                 model_name = "mock-model"

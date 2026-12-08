@@ -88,28 +88,32 @@ def test_role_provider_bindings() -> None:
     reg = ProviderRegistry("config/providers.yaml", "config/roles.yaml", mock_mode=True)
 
     pm_prov, pm_mod, _, _, _ = reg.get_role_binding("pm")
-    assert pm_prov.name == "siliconflow"
-    assert "DeepSeek" in pm_mod
+    assert pm_prov.name == "openrouter"
+    assert pm_mod == "google/gemini-4-hydrogen"
 
     arch_prov, arch_mod, _, _, _ = reg.get_role_binding("architect")
-    assert arch_prov.name == "siliconflow"
-    assert "DeepSeek" in arch_mod
+    assert arch_prov.name == "openrouter"
+    assert arch_mod == "anthropic/claude-sonnet-5.5"
 
     qa_prov, qa_mod, _, _, _ = reg.get_role_binding("qa")
-    assert qa_prov.name == "siliconflow"
-    assert "DeepSeek" in qa_mod
+    assert qa_prov.name == "openrouter"
+    assert qa_mod == "anthropic/claude-sonnet-5.5"
 
     be_prov, be_mod, _, _, _ = reg.get_role_binding("backend")
-    assert be_prov.name == "siliconflow"
-    assert any(k in be_mod.lower() for k in ("qwen", "kimi", "deepseek"))
+    assert be_prov.name == "openrouter"
+    assert be_mod.startswith("deepseek/deepseek-v4.1-flash")
+
+    fe_prov, fe_mod, _, _, _ = reg.get_role_binding("frontend")
+    assert fe_prov.name == "openrouter"
+    assert fe_mod == "qwen/qwen3-coder"
 
     test_prov, test_mod, _, _, _ = reg.get_role_binding("tester")
-    assert test_prov.name == "siliconflow"
-    assert any(k in test_mod.lower() for k in ("qwen", "kimi", "deepseek"))
+    assert test_prov.name == "openrouter"
+    assert test_mod.startswith("deepseek/deepseek-v4.1-flash")
 
     rev_prov, rev_mod, _, _, _ = reg.get_role_binding("reviewer")
-    assert rev_prov.name == "siliconflow"
-    assert "DeepSeek" in rev_mod
+    assert rev_prov.name == "openrouter"
+    assert rev_mod == "anthropic/claude-sonnet-5.5"
 
 
 def test_orchestrator_roles_cli_override(tmp_path) -> None:

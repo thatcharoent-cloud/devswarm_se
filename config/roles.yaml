@@ -1,13 +1,13 @@
 # config/roles.yaml
 # Specialist role specifications for the Cloud Engineering Swarm.
-# All roles route through configured cloud providers (e.g. siliconflow, anthropic, openai).
+# All roles route through configured cloud providers (e.g. openrouter, anthropic, openai).
 
 roles:
   pm:
     enabled: false                     # Activated in hybrid spec pipeline
     description: "Product Manager: researches competitor UX benchmarks via Perplexity and converts goals into spec.md with testable ACs (AC-1..n) and open questions."
-    provider: "siliconflow"              # Configured cloud provider
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. claude-3-7-sonnet or gpt-4o
+    provider: "openrouter"              # Configured cloud provider
+    model: "google/gemini-4-hydrogen"   # OpenRouter model ID in config/providers.yaml
     thinking: false
     max_tokens: 4096
     budget_usd: 1.00
@@ -28,8 +28,8 @@ roles:
   architect:
     enabled: false                     # Activated in hybrid architecture pipeline
     description: "Software Architect: designs stack, API endpoints, UI prototype blueprint, folder structure, interface contract stubs, ADRs, and technical risks from spec + research."
-    provider: "siliconflow"              # Configured cloud provider
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. claude-3-7-sonnet or gpt-4o
+    provider: "openrouter"              # Configured cloud provider
+    model: "anthropic/claude-sonnet-5.5"            # OpenRouter model ID in config/providers.yaml
     thinking: false
     max_tokens: 4096
     budget_usd: 1.50
@@ -52,8 +52,8 @@ roles:
   qa:
     enabled: false                     # Activated in test-first & post-implementation pipeline
     description: "QA Engineer: writes test-first test suites from ACs/contracts (RED-check verified) and conducts post-implementation review."
-    provider: "siliconflow"              # Configured cloud provider
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"            # e.g. gpt-4o-mini or claude-3-5-haiku
+    provider: "openrouter"              # Configured cloud provider
+    model: "anthropic/claude-sonnet-5.5" # Native strict json_schema without thinking-budget truncation
     thinking: false
     max_tokens: 4096
     budget_usd: 1.00
@@ -76,8 +76,8 @@ roles:
   backend:
     enabled: true
     description: "Backend implementation, business logic, HTTP/JSON APIs, and persistence grounded strictly in contract stubs and repo modules."
-    provider: "siliconflow"                          # Switched from ollama to siliconflow
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"    # Matches entry in config/providers.yaml
+    provider: "openrouter"                          # Routed via OpenRouter
+    model: "deepseek/deepseek-v4.1-flash-1017"           # Matches entry in config/providers.yaml
     thinking: false
     max_tokens: 4096                                 # Can increase output window (up to 4096+)
     budget_usd: 1.00                                 # Allocate USD budget ($0.07 / $0.28 per 1M tokens)
@@ -95,8 +95,8 @@ roles:
   frontend:
     enabled: true
     description: "Frontend UI layout, styling, accessible DOM components, and client state wired verbatim to backend API contracts and UX research."
-    provider: "siliconflow"
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    provider: "openrouter"
+    model: "qwen/qwen3-coder"
     thinking: false
     max_tokens: 8192
     budget_usd: 1.00
@@ -113,8 +113,8 @@ roles:
   tester:
     enabled: true
     description: "Adversarial QA/Test Engineer: writes deterministic pytest unit and integration tests derived from acceptance criteria and verified module contracts."
-    provider: "siliconflow"
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    provider: "openrouter"
+    model: "deepseek/deepseek-v4.1-flash-1017"
     thinking: false
     max_tokens: 4096
     budget_usd: 1.00
@@ -132,8 +132,8 @@ roles:
   security:
     enabled: false
     description: "Static analysis, dependency auditing, vulnerability checks, and security fixes."
-    provider: "siliconflow"
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    provider: "openrouter"
+    model: "openai/gpt-4o-mini"
     thinking: false
     max_tokens: 4096
     budget_usd: 0.50
@@ -150,8 +150,8 @@ roles:
   devops:
     enabled: false
     description: "CI/CD configuration, Dockerfiles, container setups, and environment manifests."
-    provider: "siliconflow"
-    model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    provider: "openrouter"
+    model: "deepseek/deepseek-v4.1-flash-1017"
     thinking: false
     max_tokens: 4096
     budget_usd: 0.50
@@ -168,8 +168,8 @@ roles:
   reviewer:
     enabled: false                     # Activated during senior code review
     description: "Senior Code Reviewer: reviews quality gates, diffs, spec vs code traceability, and signs off PR."
-    provider: "siliconflow"              # Configured cloud provider
-    model: "deepseek-ai/DeepSeek-V4-Pro-0813"            # e.g. claude-3-5-haiku or gpt-4o-mini
+    provider: "openrouter"              # Configured cloud provider
+    model: "anthropic/claude-sonnet-5.5"            # Diff review & strict ReviewReport JSON
     thinking: true
     max_tokens: 4096
     budget_usd: 0.50

@@ -152,6 +152,65 @@ async def test_orchestrator_repair_retry_on_invalid_plan(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_planning_repairs_omitted_architecture_deliverables(tmp_path):
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    init_git_repo(repo_dir)
+
+    client = MockLLM()
+    orch = DevOrchestrator(
+        repo_path=repo_dir,
+        goal="Build a web calculator",
+        client=client,
+        sandbox=MockSandbox(),
+        swarm_dir=tmp_path / "swarm",
+    )
+    assets = [
+        "calculator/web/static/app.js",
+        "calculator/web/static/app.css",
+        "calculator/web/static/favicon.svg",
+    ]
+    docs = ["README.md", "docs/EVALUATION_REPORT.md"]
+    artifacts = orch.run_dir / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "architecture.json").write_text(json.dumps({
+        "contracts": [{"path": "calc.py"}],
+        "folder_structure": [*assets, *docs, "tests/test_http.py"],
+    }))
+
+    def task(task_id, paths):
+        return {
+            "id": task_id,
+            "title": f"Implement {task_id}",
+            "role": "backend",
+            "description": "Implement the assigned files",
+            "acceptance_criteria": ["Files fulfill the architecture"],
+            "write_scope": paths,
+        }
+
+    backend = task("backend", ["calc.py"])
+    client.add_response(content=json.dumps({"goal": orch.goal, "tasks": [backend]}))
+    client.add_response(content=json.dumps({
+        "goal": orch.goal,
+        "tasks": [
+            backend,
+            task("styles", assets[1:]),
+            task("browser", assets[:1]),
+            task("docs", docs),
+        ],
+    }))
+
+    plan = await orch.generate_plan(assumptions=[])
+
+    assert {path for task in plan.tasks for path in task.write_scope} == {"calc.py", *assets, *docs}
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1].messages[-1]["content"]
+    for path in [*assets, *docs]:
+        assert f"Architecture deliverable '{path}'" in repair_prompt
+    assert "tests/test_http.py" not in repair_prompt
+
+
+@pytest.mark.asyncio
 async def test_orchestrator_stop_kill_switch(tmp_path):
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()

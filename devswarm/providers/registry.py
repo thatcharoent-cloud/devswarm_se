@@ -98,7 +98,7 @@ class ProviderRegistry:
         if p_type == "ollama":
             raise ValueError(
                 f"Provider '{name}' uses local Ollama, which has been removed. "
-                "Configure a cloud provider (e.g. siliconflow, anthropic, openai) in config/providers.yaml."
+                "Configure a cloud provider (e.g. openrouter, siliconflow, anthropic, openai) in config/providers.yaml."
             )
         elif p_type == "anthropic":
             inst = AnthropicAdapter(
@@ -130,8 +130,8 @@ class ProviderRegistry:
         return inst
 
     def get_default_provider(self) -> BaseProvider:
-        """Get the default provider (respects ORCHESTRATOR_PROVIDER env var, defaulting to siliconflow)."""
-        provider_name = os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow")
+        """Get the default provider (respects ORCHESTRATOR_PROVIDER env var, defaulting to openrouter)."""
+        provider_name = os.getenv("ORCHESTRATOR_PROVIDER", "openrouter")
         return self.get_provider(provider_name)
 
     def get_role_binding(self, role: str) -> tuple[BaseProvider, str, bool, int, list[str]]:
@@ -140,7 +140,7 @@ class ProviderRegistry:
         Applies --offline fallback if active.
         """
         role_cfg = self.roles_config.get(role, {})
-        default_prov = os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow")
+        default_prov = os.getenv("ORCHESTRATOR_PROVIDER", "openrouter")
         target_provider = role_cfg.get("provider", default_prov)
         target_model = role_cfg.get("model", "")
         thinking = bool(role_cfg.get("thinking", False))
@@ -153,7 +153,9 @@ class ProviderRegistry:
 
         # Resolve placeholder <set model id>
         if not target_model or target_model == "<set model id>":
-            if target_provider.lower() == "siliconflow":
+            if target_provider.lower() == "openrouter":
+                target_model = "deepseek/deepseek-v4.1-flash"
+            elif target_provider.lower() == "siliconflow":
                 target_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
             elif target_provider.lower() == "anthropic":
                 target_model = "claude-3-7-sonnet"

@@ -31,6 +31,7 @@ from typing import Any, Callable
 import yaml
 
 from devswarm.agents.plan_schema import (
+    DEFAULT_MAX_SUBTASKS,
     EngineeringPlan,
     TaskPlanItem,
     PlanValidationError,
@@ -38,6 +39,7 @@ from devswarm.agents.plan_schema import (
     normalize_plan_dependencies,
     scopes_overlap,
     build_plan_repair_prompt,
+    extract_required_deliverables,
 )
 from devswarm.agents.roles import RoleRegistry, RoleSpec
 from devswarm.agents.loop import run_agent_loop, TaskExecutionResult
@@ -82,7 +84,7 @@ from devswarm.providers.registry import ProviderRegistry
 from devswarm.providers.base import BaseProvider, ChatMessage
 from devswarm.traceability import TraceabilityMatrix
 from devswarm.pipeline import PipelineController, GatePausedException
-from devswarm.agents.qa_schema import QATestSuite
+from devswarm.agents.qa_schema import QARedCheckError, QATestSuite
 from devswarm.research import DocsIndex, ResearchManager, SourceVerifier, WebFetcher, create_search_backend
 
 logger = logging.getLogger(__name__)
@@ -173,8 +175,8 @@ class DevOrchestrator:
         self.max_task_minutes = float(os.getenv("MAX_TASK_MINUTES") or 10.0)
 
         # Active Cloud Provider & Model (respect .env overrides)
-        self.orch_provider_name = os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow")
-        default_orch_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+        self.orch_provider_name = os.getenv("ORCHESTRATOR_PROVIDER", "openrouter")
+        default_orch_model = "anthropic/claude-sonnet-5.5"
         self.model = os.getenv("ORCHESTRATOR_MODEL") or os.getenv("MODEL") or default_orch_model
 
         # Run ID, resume snapshot restoration, and directories
@@ -381,33 +383,53 @@ class DevOrchestrator:
     async def generate_plan(self, assumptions: list[str]) -> EngineeringPlan:
         """Query local model for structured EngineeringPlan and validate with deterministic retry."""
         p_path = self.run_dir / "plan.json"
-        is_mock = self.mock_mode or (hasattr(self.client, "__class__") and self.client.__class__.__name__ == "MockLLM")
-        if self.resume_run_id and not is_mock and p_path.exists():
-            try:
-                plan_data = json.loads(p_path.read_text(encoding="utf-8"))
-                plan = EngineeringPlan.model_validate(plan_data)
-                return plan
-            except Exception as exc:
-                logger.warning("Existing plan.json could not be loaded (%s); generating new plan", exc)
-
-        repo_map = generate_repo_map(self.repo_path, max_chars=6000)
-        coding_roles = [r for r in sorted(self.enabled_roles) if r not in ("pm", "architect", "qa", "reviewer")]
-        if not coding_roles:
-            coding_roles = ["backend", "tester"]
-        roles_summary = ", ".join(coding_roles)
-
         contract_paths: list[str] = []
+        deliverable_paths: list[str] = []
         arch_api_endpoints: list[str] = []
         arch_ui_spec = ""
         arch_json = self.run_dir / "artifacts" / "architecture.json"
         if arch_json.exists():
             try:
                 adata = json.loads(arch_json.read_text(encoding="utf-8"))
-                contract_paths = [c.get("path", "") for c in adata.get("contracts", []) if c.get("path")]
+                contract_paths, deliverable_paths = extract_required_deliverables(adata)
                 arch_api_endpoints = [str(ep) for ep in adata.get("api_endpoints", []) if ep]
                 arch_ui_spec = str(adata.get("ui_prototype_spec", "") or "")
             except Exception:
                 pass
+
+        # Keep the usual limit for small designs and allow one task per required file
+        # when the architecture is larger. The per-task scope and run budget still apply.
+        max_subtasks = max(DEFAULT_MAX_SUBTASKS, len(contract_paths) + len(deliverable_paths))
+
+        def validate_plan(plan: EngineeringPlan) -> EngineeringPlan:
+            normalize_plan_dependencies(plan.tasks)
+            validate_engineering_plan(
+                plan,
+                enabled_roles=self.enabled_roles,
+                max_files_per_task=self.max_files_per_task,
+                max_subtasks=max_subtasks,
+                max_run_minutes=self.max_run_minutes,
+                contract_paths=contract_paths,
+                deliverable_paths=deliverable_paths,
+            )
+            return plan
+
+        is_mock = self.mock_mode or self.client.__class__.__name__ == "MockLLM"
+        if self.resume_run_id and not is_mock and p_path.exists():
+            try:
+                plan = EngineeringPlan.model_validate_json(p_path.read_text(encoding="utf-8"))
+                # After task execution starts, the persisted queue owns scopes and checkpoints.
+                if not self.task_queue.get_all_tasks():
+                    validate_plan(plan)
+                return plan
+            except (OSError, ValueError) as exc:
+                logger.warning("Existing plan.json rejected (%s); generating new plan", exc)
+
+        repo_map = generate_repo_map(self.repo_path, max_chars=6000)
+        coding_roles = [r for r in sorted(self.enabled_roles) if r not in ("pm", "architect", "qa", "reviewer")]
+        if not coding_roles:
+            coding_roles = ["backend", "tester"]
+        roles_summary = ", ".join(coding_roles)
 
         qa_test_paths: list[str] = []
         qa_json = self.run_dir / "artifacts" / "qa_suite.json"
@@ -427,7 +449,8 @@ class DevOrchestrator:
             f"1. Available roles: {roles_summary}.\n"
             f"2. Each task must modify at most {self.max_files_per_task} files (narrow write_scope).\n"
             "3. Acceptance criteria must be at most 5 lines per task.\n"
-            "4. Prefer many small tasks over few large ones (recommend 2 to 6 tasks total).\n"
+            f"4. Use as many focused tasks as needed, up to {max_subtasks} tasks and "
+            f"{self.max_run_minutes:g} total estimated minutes.\n"
             "5. If two tasks write to the same file, the subsequent task MUST include the previous task in depends_on. Parallel tasks must have completely disjoint write scopes.\n"
             "6. You NEVER edit code directly.\n"
             "7. Output valid, compact JSON matching the schema (keep task descriptions concise: 1-3 sentences).\n"
@@ -436,13 +459,15 @@ class DevOrchestrator:
             "10. TEST SCOPING: Populate `test_scope` on each task ONLY with test files that already exist in the repository OR are explicitly included in that task's (or an upstream dependency's) `write_scope` (leaving full-suite checks to the final tester task).\n"
             "11. FRONTEND OWNERSHIP: When the frontend role is available, assign browser UI, styling, and client state to frontend tasks. "
             "Make API-driven UI tasks depend on the tasks that implement the API.\n"
-            "12. BROWSER VERIFICATION: For web UI changes, plan a tester task after frontend and backend integration. "
+            "12. DELIVERABLE COVERAGE: Assign every architecture deliverable listed below to a task's write_scope, including assets and documentation. Schedule integration tests after the tasks that provide the files those tests require.\n"
+            "13. BROWSER VERIFICATION: For web UI changes, plan a tester task after frontend and backend integration. "
             "Exercise real clicks or keyboard input in the running app and assert the visible result. "
             "Check relevant mobile layout, focus, and failure states. Keep browser evidence separate from source inspection and HTTP tests.\n\n"
             f"{repo_map}\n"
         )
 
         contract_block = f"Architect Contract Files (must all be implemented): {contract_paths}\n" if contract_paths else ""
+        deliverable_block = f"Architecture Deliverables (must all be assigned): {deliverable_paths}\n" if deliverable_paths else ""
         endpoints_block = (
             "Contracted API Endpoints:\n" + "\n".join(f"- {ep}" for ep in arch_api_endpoints[:20]) + "\n"
             if arch_api_endpoints else ""
@@ -452,6 +477,7 @@ class DevOrchestrator:
         user_content = (
             f"Goal: {self.goal}\n"
             + contract_block
+            + deliverable_block
             + endpoints_block
             + ui_block
             + qa_block
@@ -504,16 +530,7 @@ class DevOrchestrator:
 
         # Parse & Validate
         try:
-            raw_data = resp.parsed_json()
-            plan = EngineeringPlan.model_validate(raw_data)
-            normalize_plan_dependencies(plan.tasks)
-            validate_engineering_plan(
-                plan,
-                enabled_roles=self.enabled_roles,
-                max_files_per_task=self.max_files_per_task,
-                max_run_minutes=self.max_run_minutes,
-                contract_paths=[c for c in contract_paths if not c.startswith("tests/")],
-            )
+            plan = validate_plan(EngineeringPlan.model_validate(resp.parsed_json()))
             self._save_plan(plan)
             return plan
         except (json.JSONDecodeError, ValueError, PlanValidationError) as exc:
@@ -563,16 +580,7 @@ class DevOrchestrator:
                 )
 
             try:
-                raw_data2 = retry_resp.parsed_json()
-                plan2 = EngineeringPlan.model_validate(raw_data2)
-                normalize_plan_dependencies(plan2.tasks)
-                validate_engineering_plan(
-                    plan2,
-                    enabled_roles=self.enabled_roles,
-                    max_files_per_task=self.max_files_per_task,
-                    max_run_minutes=self.max_run_minutes,
-                    contract_paths=[c for c in contract_paths if not c.startswith("tests/")],
-                )
+                plan2 = validate_plan(EngineeringPlan.model_validate(retry_resp.parsed_json()))
                 self._save_plan(plan2)
                 return plan2
             except Exception as final_exc:
@@ -715,6 +723,16 @@ class DevOrchestrator:
         except GatePausedException as exc:
             print(str(exc))
             return 0
+        except QARedCheckError as exc:
+            logger.error("QA test-first stage failed: %s", exc)
+            self.event_log.emit("run_failed", args={"error": str(exc)})
+            print(f"\n❌ QA test-first stage failed: {exc}", file=sys.stderr)
+            return 1
+        except Exception as exc:
+            logger.error("Pre-implementation pipeline failed: %s", exc)
+            self.event_log.emit("run_failed", args={"error": str(exc)})
+            print(f"\n❌ Pipeline stage failed: {exc}", file=sys.stderr)
+            return 1
 
         # 4. Clarify & Plan
         try:
@@ -1514,27 +1532,14 @@ class DevOrchestrator:
 
         return res
 
-    def _resolve_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
-        """Resolve valid gate test targets for a task without crashing on unwritable missing test files."""
-        writable = set(task.write_scope)
-        if task.test_scope:
-            valid = [
-                t for t in task.test_scope
-                if (worktree_path / t).exists() or t in writable
-            ]
-            if valid:
-                return valid
+    @staticmethod
+    def _normalize_test_path(path: str) -> str:
+        return path.strip().replace("\\", "/").lstrip("./")
 
-        writable_tests = [w for w in task.write_scope if w.startswith("tests/")]
-        if writable_tests:
-            return writable_tests
-
-        return self._infer_task_test_scope(task, worktree_path)
-
-    def _infer_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
-        """Infer targeted test files for an intermediate task without running unfinished tasks' tests."""
-        if task.role == "tester":
-            return None
+    def _collect_deferred_test_targets(
+        self, task: SwarmTask, worktree_path: Path
+    ) -> tuple[list[SwarmTask], list[SwarmTask], set[str]]:
+        """Collect all tasks, blocking peer tasks, and test targets owned by unfinished or unmerged siblings."""
         all_tasks = self.task_queue.get_all_tasks()
         other_unfinished = [
             t for t in all_tasks
@@ -1548,7 +1553,62 @@ class DevOrchestrator:
                 TaskState.BLOCKED,
             )
         ]
-        if not other_unfinished:
+        deferred_sources = list(other_unfinished)
+        if (worktree_path / ".git").exists():
+            for t in all_tasks:
+                if t.id == task.id or t.role == "tester" or t.state != TaskState.DONE:
+                    continue
+                sha = t.merge_sha or t.commit_sha
+                if not sha:
+                    continue
+                res = subprocess.run(
+                    ["git", "merge-base", "--is-ancestor", sha, "HEAD"],
+                    cwd=str(worktree_path),
+                    capture_output=True,
+                )
+                if res.returncode == 1:
+                    deferred_sources.append(t)
+
+        deferred_tests = {
+            self._normalize_test_path(tf)
+            for t in deferred_sources
+            for tf in (t.test_scope or [])
+            if tf.strip()
+        }
+        return all_tasks, deferred_sources, deferred_tests
+
+    def _resolve_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
+        """Resolve valid gate test targets for a task without crashing on unwritable missing test files."""
+        writable = set(task.write_scope)
+        writable_norm = {self._normalize_test_path(w) for w in writable}
+        if task.test_scope:
+            valid = [
+                t for t in task.test_scope
+                if (worktree_path / t).exists() or t in writable
+            ]
+            if valid:
+                if task.role != "tester":
+                    _, _, deferred_tests = self._collect_deferred_test_targets(task, worktree_path)
+                    if deferred_tests:
+                        return [
+                            t for t in valid
+                            if self._normalize_test_path(t) in writable_norm
+                            or self._normalize_test_path(t) not in deferred_tests
+                        ]
+                return valid
+
+        writable_tests = [w for w in task.write_scope if w.startswith("tests/")]
+        if writable_tests:
+            return writable_tests
+
+        return self._infer_task_test_scope(task, worktree_path)
+
+    def _infer_task_test_scope(self, task: SwarmTask, worktree_path: Path) -> list[str] | None:
+        """Infer targeted test files for an intermediate task without running unfinished tasks' tests."""
+        if task.role == "tester":
+            return None
+        all_tasks, deferred_sources, deferred_tests = self._collect_deferred_test_targets(task, worktree_path)
+        if not deferred_sources:
             return None
 
         tests_dir = worktree_path / "tests"
@@ -1561,13 +1621,6 @@ class DevOrchestrator:
         )
         if not all_test_files:
             return None
-
-        deferred_tests = {
-            tf.strip().replace("\\", "/").lstrip("./")
-            for t in other_unfinished
-            for tf in (t.test_scope or [])
-            if tf.strip()
-        }
         own_stems = {
             Path(w).stem.lower()
             for w in task.write_scope
@@ -1585,13 +1638,13 @@ class DevOrchestrator:
             and any(tok and tok in Path(tf).stem.lower() for tok in tokens)
         ]
         upstream_done_tests = [
-            tf.strip().replace("\\", "/").lstrip("./")
+            norm_tf
             for t in all_tasks
             if t.id != task.id and t.state == TaskState.DONE
             for tf in (t.test_scope or [])
             if tf.strip()
-            and tf.strip().replace("\\", "/").lstrip("./") not in deferred_tests
-            and (worktree_path / tf.strip().replace("\\", "/").lstrip("./")).exists()
+            and (norm_tf := self._normalize_test_path(tf)) not in deferred_tests
+            and (worktree_path / norm_tf).exists()
         ]
         combined = sorted(set(matched + upstream_done_tests))
         if combined:

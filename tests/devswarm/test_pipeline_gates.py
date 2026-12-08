@@ -174,6 +174,13 @@ def test_architect_schema_and_contract_validation():
         )
     assert "invalid Python syntax" in str(exc_info.value)
 
+    # Non-Python UI/asset contracts (e.g. HTML/JS/CSS) should not be compiled as Python
+    html_contract = InterfaceContract(
+        path="static/index.html",
+        content="<!DOCTYPE html><html><body><div id='app'></div></body></html>",
+    )
+    assert html_contract.path == "static/index.html"
+
 
 @pytest.mark.asyncio
 async def test_qa_red_check_validator(tmp_path):
@@ -230,6 +237,19 @@ async def test_qa_red_check_validator(tmp_path):
     passed, msg = await RedCheckValidator.validate_red_check(suite, mock_sandbox, worktree_dir=str(tmp_path))
     assert passed is True
     assert "RED-check PASSED" in msg
+
+    # 5. Strict LLM JSON schema folds ac_mappings list into ac_mapping dict
+    raw_from_llm = {
+        "test_files": [{"path": "tests/test_calc.py", "content": "def test_add():\n    assert 1 + 1 == 2\n"}],
+        "ac_mappings": [
+            {"ac_id": "AC-1", "tests": ["tests/test_calc.py::test_add"]},
+            {"ac_id": "AC-2", "tests": ["tests/test_calc.py::test_add"]},
+        ],
+    }
+    folded_suite = QATestSuite.model_validate(raw_from_llm)
+    assert folded_suite.ac_mapping["AC-1"] == ["tests/test_calc.py::test_add"]
+    assert folded_suite.ac_mapping["AC-2"] == ["tests/test_calc.py::test_add"]
+    assert QATestSuite.llm_json_schema()["additionalProperties"] is False
 
 
 def test_human_gates_and_task_briefs(tmp_path):

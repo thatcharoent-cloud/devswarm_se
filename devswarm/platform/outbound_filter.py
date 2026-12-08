@@ -191,6 +191,7 @@ class OutboundFilter:
                     "BRAVE_SEARCH_API_KEY",
                     "BRAVE_API_KEY",
                     "SILICONFLOW_API_KEY",
+                    "OPENROUTER_API_KEY",
                     "DEVSWARM_DASHBOARD_TOKEN",
                 )
                 or k.upper().endswith(("_API_KEY", "_SECRET", "_TOKEN", "_PRIVATE_KEY"))

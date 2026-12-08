@@ -310,7 +310,7 @@ class PipelineController:
             role="architect",
             content_classes=["goal", "spec", "repo_map"],
             response_format=schema,
-            max_tokens=8192,
+            max_tokens=16384,
         )
 
         try:
@@ -330,9 +330,14 @@ class PipelineController:
                 role="architect",
                 content_classes=["goal", "spec", "repo_map", "architecture"],
                 response_format=schema,
-                max_tokens=8192,
+                max_tokens=16384,
             )
-            self.design = ArchitectureDesign.model_validate(repair_resp.parsed_json())
+            try:
+                self.design = ArchitectureDesign.model_validate(repair_resp.parsed_json())
+            except Exception as repair_exc:
+                raise ValueError(
+                    f"Architecture design JSON failed validation after repair: {repair_exc}"
+                ) from repair_exc
 
         # Render architecture.md and save architecture.json
         arch_md = render_architecture_markdown(self.design, run_id=self.run_id)
@@ -467,17 +472,37 @@ class PipelineController:
             except Exception:
                 spec_obj = None
         ac_ids = [ac.id for ac in (spec_obj.acceptance_criteria if spec_obj else [])]
+        existing_test_paths: list[str] = []
+        tests_dir = self.repo_path / "tests"
+        if tests_dir.is_dir():
+            for p in sorted(tests_dir.rglob("*.py")):
+                rel = p.relative_to(self.repo_path).as_posix()
+                if rel != "tests/__init__.py" and p.read_text(encoding="utf-8", errors="ignore").strip():
+                    existing_test_paths.append(rel)
+        for p in sorted(self.repo_path.glob("test_*.py")):
+            if p.read_text(encoding="utf-8", errors="ignore").strip():
+                existing_test_paths.append(p.name)
+
         user_content = (
             f"Approved Specification:\n{spec_text}\n\n"
             f"Approved Architecture & Contracts:\n{arch_text}\n\n"
             + (f"QA Testing Research Findings (Perplexity):\n{qa_research}\n\n" if qa_research else "")
             + f"Target Contract Stubs in Repository:\n" + "\n".join(f"- {c}" for c in contract_files) + "\n\n"
-            + (f"Every Acceptance Criterion ID below MUST appear in ac_mapping with >=1 test: {ac_ids}\n" if ac_ids else "")
-            + "Generate the complete QATestSuite JSON with 'test_files' and 'ac_mapping' strictly following the schema above. "
+            + (
+                "Pre-existing Non-Empty Test Files (DO NOT reuse or overwrite these paths; choose distinct filenames under tests/):\n"
+                + "\n".join(f"- {ep}" for ep in existing_test_paths)
+                + "\n\n"
+                if existing_test_paths
+                else ""
+            )
+            + (f"Every Acceptance Criterion ID below MUST appear in ac_mappings (or ac_mapping) with >=1 test: {ac_ids}\n" if ac_ids else "")
+            + "Keep the test-first suite concise and consolidated into 2-4 focused test files under tests/ covering all ACs "
+            "(avoid generating 6+ separate files in one JSON response so it stays complete and fast).\n"
+            + "Generate the complete QATestSuite JSON with 'test_files' and 'ac_mappings' strictly following the schema. "
             "Ensure test files import directly from the available contract stub files."
         )
 
-        schema = QATestSuite.model_json_schema()
+        schema = QATestSuite.llm_json_schema()
 
         # Call provider with JSON schema
         resp = await self._call_provider(
@@ -490,7 +515,7 @@ class PipelineController:
             role="qa",
             content_classes=["goal", "spec", "architecture", "interface_stubs"],
             response_format=schema,
-            max_tokens=8192,
+            max_tokens=16384,
         )
 
         try:
@@ -518,9 +543,14 @@ class PipelineController:
                 role="qa",
                 content_classes=["goal", "spec", "architecture", "interface_stubs", "test_files"],
                 response_format=schema,
-                max_tokens=8192,
+                max_tokens=16384,
             )
-            self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
+            try:
+                self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
+            except Exception as repair_exc:
+                raise QARedCheckError(
+                    f"QA suite JSON failed validation after repair: {repair_exc}"
+                ) from repair_exc
             coverage_errs = validate_qa_ac_coverage(self.test_suite, spec_obj)
             if coverage_errs:
                 raise QARedCheckError("; ".join(coverage_errs))
@@ -585,9 +615,14 @@ class PipelineController:
                     role="qa",
                     content_classes=["goal", "spec", "architecture", "interface_stubs", "test_files", "gate_logs"],
                     response_format=schema,
-                    max_tokens=8192,
+                    max_tokens=16384,
                 )
-                self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
+                try:
+                    self.test_suite = QATestSuite.model_validate(repair_resp.parsed_json())
+                except Exception as repair_exc:
+                    raise QARedCheckError(
+                        f"QA suite JSON failed validation during import repair: {repair_exc}"
+                    ) from repair_exc
                 for tf in self.test_suite.test_files:
                     tpath = (self.repo_path / tf.path).resolve()
                     try:

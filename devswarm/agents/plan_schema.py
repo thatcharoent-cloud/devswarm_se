@@ -13,6 +13,7 @@ Validation rules:
 from __future__ import annotations
 
 import fnmatch
+from pathlib import Path
 from typing import Any
 from pydantic import BaseModel, Field
 
@@ -190,13 +191,73 @@ def check_parallel_scope_overlap(tasks: list[TaskPlanItem]) -> list[str]:
     return errors
 
 
+_EXTENSIONLESS_FILES = frozenset({"LICENSE", "README", "Dockerfile", "Makefile", "Procfile"})
+DEFAULT_MAX_SUBTASKS = 10
+
+
+def _normalize_scope_path(path: str) -> str:
+    return path.strip().replace("\\", "/").lstrip("./")
+
+
+def extract_required_deliverables(design_data: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Extract (contract_paths, extra_deliverable_paths) from an ArchitectureDesign dict."""
+    contracts: list[str] = []
+    seen: set[str] = set()
+    for entry in design_data.get("contracts", []) or []:
+        raw = str(entry.get("path", "") if isinstance(entry, dict) else "").strip()
+        norm = _normalize_scope_path(raw)
+        if not norm or norm.startswith(("tests/", "test/")):
+            continue
+        if norm not in seen:
+            seen.add(norm)
+            contracts.append(norm)
+
+    extras: list[str] = []
+    for item in design_data.get("folder_structure", []) or []:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        token = _normalize_scope_path(item.strip().split()[0].rstrip(",:;"))
+        if not token or token.endswith("/"):
+            continue
+        if token.startswith(("tests/", "test/", ".swarm/", ".git/")):
+            continue
+        name = Path(token).name
+        if name == "__init__.py":
+            continue
+        if "." not in name and name not in _EXTENSIONLESS_FILES:
+            continue
+        if token not in seen:
+            seen.add(token)
+            extras.append(token)
+
+    return contracts, extras
+
+
+def _find_uncovered_paths(expected: list[str] | None, owned_patterns: list[str], prefix: str) -> list[str]:
+    """Return validation error strings for expected deliverable paths omitted from all write scopes."""
+    if not expected:
+        return []
+    errors: list[str] = []
+    for path in expected:
+        norm = _normalize_scope_path(path)
+        if not norm:
+            continue
+        if not any(
+            norm == op or fnmatch.fnmatch(norm, op) or norm.startswith(op.rstrip("/") + "/")
+            for op in owned_patterns
+        ):
+            errors.append(f"{prefix} '{norm}' is not assigned in write_scope of any planned task.")
+    return errors
+
+
 def validate_engineering_plan(
     plan: EngineeringPlan,
     enabled_roles: set[str] | list[str],
     max_files_per_task: int = 2,
-    max_subtasks: int = 10,
+    max_subtasks: int = DEFAULT_MAX_SUBTASKS,
     max_run_minutes: float = 45.0,
     contract_paths: list[str] | None = None,
+    deliverable_paths: list[str] | None = None,
 ) -> None:
     """Perform deterministic validation on the generated plan."""
     errors: list[str] = []
@@ -242,25 +303,20 @@ def validate_engineering_plan(
         overlap_errs = check_parallel_scope_overlap(plan.tasks)
         errors.extend(overlap_errs)
 
-    # 4. Contract coverage check when Architect produced interface contract stubs
-    if contract_paths:
+    # 4. Contract and folder deliverable coverage checks
+    if contract_paths or deliverable_paths:
         owned_patterns = [
-            p.strip().replace("\\", "/").lstrip("./")
+            _normalize_scope_path(p)
             for t in plan.tasks
             for p in t.write_scope
             if p.strip()
         ]
-        for cpath in contract_paths:
-            norm_c = cpath.strip().replace("\\", "/").lstrip("./")
-            if not norm_c:
-                continue
-            if not any(
-                norm_c == op or fnmatch.fnmatch(norm_c, op) or norm_c.startswith(op.rstrip("/") + "/")
-                for op in owned_patterns
-            ):
-                errors.append(
-                    f"Architect contract stub '{norm_c}' is not assigned in write_scope of any planned task."
-                )
+        errors.extend(
+            _find_uncovered_paths(contract_paths, owned_patterns, "Architect contract stub")
+        )
+        errors.extend(
+            _find_uncovered_paths(deliverable_paths, owned_patterns, "Architecture deliverable")
+        )
 
     if errors:
         raise PlanValidationError(errors)

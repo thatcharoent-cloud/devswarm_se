@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class InterfaceContract(BaseModel):
@@ -23,15 +23,16 @@ class InterfaceContract(BaseModel):
     content: str = Field(description="Python stub code with types, signatures, docstrings, and NotImplementedError")
     description: str = Field(default="", description="Summary of contract role")
 
-    @field_validator("content")
-    @classmethod
-    def validate_python_syntax(cls, v: str) -> str:
-        """Ensure stub code is syntactically valid Python that compiles."""
-        try:
-            compile(v, "<stub>", "exec")
-        except SyntaxError as exc:
-            raise ValueError(f"Contract stub contains invalid Python syntax: {exc}") from exc
-        return v
+    @model_validator(mode="after")
+    def validate_python_syntax(self) -> InterfaceContract:
+        """Ensure Python contract stubs are syntactically valid Python that compiles."""
+        ext = self.path.strip().lower().rsplit(".", 1)[-1] if "." in self.path else "py"
+        if ext == "py":
+            try:
+                compile(self.content, "<stub>", "exec")
+            except SyntaxError as exc:
+                raise ValueError(f"Contract stub contains invalid Python syntax: {exc}") from exc
+        return self
 
 
 class ADRRecord(BaseModel):

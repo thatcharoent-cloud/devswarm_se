@@ -653,3 +653,118 @@ def test_infer_task_test_scope_excludes_unfinished_task_tests(tmp_path: Path) ->
     # Also verify case where all existing tests are deferred to unfinished peer tasks -> returns [] (skip intermediate pytest)
     orch.task_queue.set_state("T1", TaskState.PENDING)
     assert orch._resolve_task_test_scope(t2, repo) == []
+
+
+def test_resolve_task_test_scope_defers_explicit_shared_qa_tests(tmp_path: Path) -> None:
+    """Explicit test_scope shared with unfinished or unmerged sibling tasks must defer shared QA tests."""
+    import subprocess
+    from devswarm.dev_orchestrator import DevOrchestrator
+    from devswarm.llm.mock_llm import MockLLM
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_shared.py").write_text("def test_shared(): pass\n", encoding="utf-8")
+    (repo / "tests" / "test_a.py").write_text("def test_a(): pass\n", encoding="utf-8")
+    (repo / "tests" / "test_other.py").write_text("def test_other(): pass\n", encoding="utf-8")
+
+    subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "-m", "base"],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(repo), check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    # Create a second commit simulating T1 already merged on main while a parallel worktree stays at base_sha
+    (repo / "a.py").write_text("def a(): return 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "a.py"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "-m", "t1 merged"],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+    t1_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(repo), check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    stale_wt = tmp_path / "stale_wt"
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(stale_wt), base_sha],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+
+    try:
+        orch = DevOrchestrator(
+            repo_path=repo,
+            goal="Calculator",
+            client=MockLLM(),
+            sandbox=MockSandbox(),
+            swarm_dir=tmp_path / ".swarm",
+        )
+        t1 = SwarmTask(
+            id="T1",
+            title="Part 1",
+            role="backend",
+            description="a",
+            write_scope=["a.py"],
+            test_scope=["tests/test_a.py", "tests/test_shared.py"],
+        )
+        t2 = SwarmTask(
+            id="T2",
+            title="Part 2",
+            role="backend",
+            description="b",
+            write_scope=["b.py"],
+            test_scope=["tests/test_shared.py"],
+        )
+        t3 = SwarmTask(
+            id="T3",
+            title="UI",
+            role="frontend",
+            description="ui",
+            write_scope=["ui.py"],
+            test_scope=["tests/test_other.py"],
+        )
+        t_tester = SwarmTask(
+            id="T4",
+            title="Verify all",
+            role="tester",
+            description="all",
+            write_scope=[],
+            test_scope=["tests/test_shared.py", "tests/test_other.py"],
+        )
+        orch.task_queue.add_tasks([t1, t2, t3, t_tester])
+
+        # While T2 is pending and shares test_shared.py, T1 keeps dedicated test_a.py and defers test_shared.py
+        orch.task_queue.set_state("T1", TaskState.RUNNING)
+        assert orch._resolve_task_test_scope(t1, repo) == ["tests/test_a.py"]
+
+        # With only test_shared.py in test_scope while T2 is pending, T1 defers pytest entirely ([])
+        t1_only_shared = SwarmTask(
+            id="T1",
+            title="Part 1",
+            role="backend",
+            description="a",
+            write_scope=["a.py"],
+            test_scope=["tests/test_shared.py"],
+        )
+        assert orch._resolve_task_test_scope(t1_only_shared, repo) == []
+
+        # Once T1 finishes and merges (t1_sha), T2 runs test_shared.py when worktree includes t1_sha
+        orch.task_queue.record_checkpoint("T1", commit_sha=t1_sha, merge_sha=t1_sha)
+        orch.task_queue.set_state("T1", TaskState.DONE)
+        orch.task_queue.set_state("T2", TaskState.RUNNING)
+        assert orch._resolve_task_test_scope(t2, repo) == ["tests/test_shared.py"]
+
+        # In a parallel worktree created before T1 merged, test_shared.py is still deferred safely
+        assert orch._resolve_task_test_scope(t2, stale_wt) == []
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(stale_wt)], cwd=str(repo), capture_output=True)
