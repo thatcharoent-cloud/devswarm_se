@@ -12,10 +12,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-
-from devswarm.platform.config_loader import read_mapping, resolve_config_path, validate_bindings
+from devswarm.platform.config_loader import (
+    read_mapping,
+    resolve_config_path,
+    validate_bindings,
+)
 from devswarm.providers.anthropic_adapter import AnthropicAdapter
-from devswarm.providers.base import BaseProvider, ModelPricing
+from devswarm.providers.base import BaseProvider
 from devswarm.providers.mock_provider import MockProvider
 from devswarm.providers.openai_adapter import OpenAICompatibleAdapter
 

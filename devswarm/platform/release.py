@@ -17,9 +17,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import zipfile
-from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,7 @@ def generate_sbom_and_provenance(
     artifact_path: Path | str,
     repo_path: Path | str = ".",
     output_dir: Path | str = ".swarm/release",
-    version: str = "0.2.0",
+    version: str = "",
     ci_run_id: str = "",
 ) -> dict[str, Any]:
     """
@@ -69,6 +70,14 @@ def generate_sbom_and_provenance(
     out = Path(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
+    with zipfile.ZipFile(art) as archive:
+        metadata = [path for path in archive.namelist() if path.endswith(".dist-info/METADATA")]
+        if len(metadata) != 1:
+            raise ReleaseGateError("Expected one wheel metadata file")
+        info = BytesParser().parsebytes(archive.read(metadata[0]))
+        if info["Name"] != "devswarm-se" or not info["Version"] or (version and version != info["Version"]):
+            raise ReleaseGateError("Unexpected distribution name or version")
+        version = info["Version"]
     artifact_digest = sha256_file(art)
     commit_sha = _git_output(repo, ["rev-parse", "HEAD"]) or "unknown"
     branch = _git_output(repo, ["branch", "--show-current"]) or "detached"
@@ -118,7 +127,7 @@ def generate_sbom_and_provenance(
     sbom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        "serialNumber": f"urn:uuid:devswarm-{artifact_digest[:12]}",
+        "serialNumber": uuid.uuid4().urn,
         "version": 1,
         "metadata": {
             "timestamp": timestamp,

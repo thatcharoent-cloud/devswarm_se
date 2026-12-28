@@ -81,7 +81,7 @@ If configuration fails, check the printed path, provider type, role bindings and
 ## Working on DevSwarm
 
 ```bash
-python -m pip install setuptools wheel
+python -m pip install "setuptools>=77.0.3" wheel
 python -m pytest -q
 ```
 

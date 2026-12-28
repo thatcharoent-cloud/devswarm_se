@@ -1,0 +1,65 @@
+name: DevSwarm CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    env:
+      GIT_AUTHOR_NAME: DevSwarm CI
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: DevSwarm CI
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+      PYTHON_DOTENV_DISABLED: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install and validate
+        run: |
+          python -m pip install -e . "setuptools>=77.0.3" wheel build twine ruff==0.17.8
+          python -m pip check
+          devswarm config validate
+          devswarm providers doctor --mock
+          python -m compileall -q devswarm main.py scripts
+          python scripts/check_lint.py
+      - name: Offline tests
+        env:
+          PIP_NO_INDEX: "1"
+        run: python -m pytest -q -rs --junitxml=results.xml
+      - name: Build and verify both distributions
+        run: |
+          python -m build
+          python -m twine check --strict dist/*
+          python scripts/check_dist.py dist
+          (cd dist && sha256sum -c SHA256SUMS)
+          python scripts/smoke_wheel.py dist/*.whl
+      - name: Local release drill without production authorization
+        run: |
+          devswarm release provenance --artifact dist/*.whl --output-dir evidence
+          devswarm release stage-and-rollback --artifact dist/*.whl --provenance evidence/provenance.json --output-dir evidence
+          devswarm release promote --provenance evidence/provenance.json --staging evidence/staging_record.json --rollback evidence/rollback_drill.json --owner ci-dry-run --output-dir evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-${{ matrix.python }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            results.xml
+            dist/
+            evidence/*.json

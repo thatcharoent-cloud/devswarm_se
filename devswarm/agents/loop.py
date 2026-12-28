@@ -16,19 +16,26 @@ Security & Execution Controls (16 GB profile):
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from devswarm.agents.context import AgentContext
-from devswarm.agents.parser import extract_tool_calls, ParsedToolCall
+from devswarm.agents.parser import ParsedToolCall, extract_tool_calls
 from devswarm.agents.prompts import build_system_prompt
 from devswarm.agents.roles import RoleSpec
 from devswarm.llm.types import ChatResponse as OllamaChatResponse
 from devswarm.platform.budget import SwarmBudget
 from devswarm.platform.events import EventLog
-from devswarm.platform.guards import LoopDetector, KillSwitch, KillSwitchTriggeredError, ThroughputGuard
+from devswarm.platform.guards import (
+    KillSwitch,
+    KillSwitchTriggeredError,
+    LoopDetector,
+    ThroughputGuard,
+)
 from devswarm.platform.sandbox import Sandbox
 from devswarm.providers.base import BaseProvider, ChatMessage, ToolDefinition
 from devswarm.tools.command_tool import CommandTool
@@ -60,6 +67,19 @@ class LoopDetectedError(AgentLoopError):
 
 class MaxTurnsExceededError(AgentLoopError):
     """Raised when agent reaches turn limit without completing task."""
+
+
+def _changed_paths(worktree: Path) -> set[str]:
+    """Discover changes even when a worker omitted them from its response."""
+    try:
+        status = subprocess.run(
+            ["git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
+            cwd=worktree, capture_output=True, text=True, timeout=5, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Git change discovery failed: %s", exc)
+        return set()
+    return {entry[3:] for entry in status.stdout.split("\0") if entry}
 
 
 async def run_agent_loop(
@@ -429,22 +449,7 @@ async def run_agent_loop(
 
             # Discover all modified files: explicit tool calls, git status changes
             actual_modified = set(modified_files)
-            try:
-                p_status = subprocess.run(
-                    ["git", "status", "--porcelain"],
-                    cwd=str(worktree_path),
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                for line in p_status.stdout.splitlines():
-                    line = line.strip()
-                    if line:
-                        parts = line.split(maxsplit=1)
-                        if len(parts) == 2:
-                            actual_modified.add(parts[1].strip("\"' "))
-            except Exception:
-                pass
+            actual_modified.update(await asyncio.to_thread(_changed_paths, worktree_path))
 
             # If the model provides commentary (or reaches final turn) and files were modified,
             # treat it as completion and delegate verification to the deterministic quality gates!
@@ -537,22 +542,7 @@ async def run_agent_loop(
             consecutive_read_turns += 1
 
     # Discover any modifications on disk via git status before final evaluation
-    try:
-        p_status = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=str(worktree_path),
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        for line in p_status.stdout.splitlines():
-            line = line.strip()
-            if line:
-                parts = line.split(maxsplit=1)
-                if len(parts) == 2:
-                    modified_files.add(parts[1].strip("\"' "))
-    except Exception:
-        pass
+    modified_files.update(await asyncio.to_thread(_changed_paths, worktree_path))
 
     if modified_files and not is_failed:
         logger.info(

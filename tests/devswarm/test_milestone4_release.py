@@ -177,3 +177,19 @@ def test_dora_operations_snapshot(tmp_path: Path):
     assert data["change_fail_rate"] == 0.1
     assert data["deployment_rework_rate"] == 0.1
     assert data["escaped_defects_30d"] == 0
+
+
+def test_ci_permissions_pins_and_timeouts():
+    import re
+
+    raw = Path(".github/workflows/ci.yml").read_text()
+    workflow = yaml.load(raw, Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) == {"push", "pull_request", "workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "secrets." not in raw and "--live-prod-authorized" not in raw
+    job = workflow["jobs"]["verify-and-package"]
+    assert int(job["timeout-minutes"]) <= 30
+    assert "3.11" in job["strategy"]["matrix"]["python"]
+    for step in job["steps"]:
+        if "uses" in step:
+            assert re.fullmatch(r"actions/[a-z-]+@[a-f0-9]{40}", step["uses"])

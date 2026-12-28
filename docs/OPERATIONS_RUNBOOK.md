@@ -1,30 +1,44 @@
-# DevSwarm Operations, Release Promotion, and Incident Runbook
+# DevSwarm verification and release runbook
 
-## Service Level Objectives (SLOs) & Ownership
+## Local checks and CI
 
-- **Service Name**: `devswarm-se`
-- **Primary On-Call Owner**: repository maintainer. Targets below are illustrative and unmeasured.
-- **Availability / CLI Run Completion SLO**: >= 99.0% verified staging readiness checks pass without unhandled crashes
-- **Rollback Recovery Time Objective (RTO)**: <= 10.0 seconds for local packaged slot revert (measured in `rollback_drill.json`)
-- **Health Signals Linked at Promotion**:
-  - `devswarm config validate` exit code `0`
-  - `compute_policy_version()` active config digest stability
-  - `staging_record.json` `smoke_passed == true` matching promoted `artifact_digest`
-  - `rollback_drill.json` `rto_met == true` matching promoted `artifact_digest`
+[CI](../.github/workflows/ci.yml) declares push, pull request and manual checks on Ubuntu 24.04 with Python 3.11 and 3.13. Actions are pinned to release commits, checkout credentials are removed and contents are read-only. No provider secrets are needed. Review upstream changes before updating pins. Hosted execution remains pending until the owner pushes. Docker, browser and live-model testing are outside this workflow.
 
-## Release & Promotion Pipeline
+Start from a clean, trusted checkout with an empty dist directory and a fresh virtual environment. Keep personal environment files and target projects out of the build tree. Installation and isolated builds can access the package index. For a cached run, supply PIP_NO_INDEX and PIP_FIND_LINKS with all required wheels.
 
-1. **Build & Provenance**:
-   - Planned CI (workflow currently excluded from Git) would run unit/integration tests (`pytest -q`), compiles bytecode, builds `devswarm_se-<version>-py3-none-any.whl`, and generate `provenance.json` + CycloneDX `sbom.json`.
-   - `provenance.json` binds `artifact_digest` (SHA-256) to `commit_sha`, `ci_run_id`, and static security scan results.
-2. **Staging Smoke & Timed Rollback Drill**:
-   - `devswarm release stage-and-rollback --artifact <whl> --provenance <prov.json>` verifies live digest against provenance, extracts a wheel into a local staging slot outside the source checkout, runs CLI/config/health probes, reverts to the baseline release slot (`N-1`), and measures rollback duration against `--rto-seconds`.
-3. **Production Promotion Authorization**:
-   - Production deployment requires explicit release-owner authorization against the exact staged digest (`--live-prod-authorized` only when authorized against target environment).
-   - `devswarm release promote` rejects mismatched digests, missing staging/rollback evidence, missing SLO targets, or missing owner/incident links.
+```bash
+python -m pip install -e . "setuptools>=77.0.3" wheel build twine ruff==0.17.8
+python -m pip check
+devswarm config validate
+devswarm providers doctor --mock
+python -m compileall -q devswarm main.py scripts
+python scripts/check_lint.py
+python -m pytest -q -rs
+python -m build
+python -m twine check --strict dist/*
+python scripts/check_dist.py dist
+(cd dist && shasum -a 256 -c SHA256SUMS)
+python scripts/smoke_wheel.py dist/*.whl
+```
+
+The lint check compares full default Ruff diagnostics by path, rule, message and count against [existing findings](../scripts/ruff-baseline.txt). Inspect `python scripts/check_lint.py --print` and remove resolved entries. Never regenerate the baseline to absorb new warnings. Archive verification compares shipped sources with tracked inputs and checks metadata, license and inventory. The smoke script installs into a separate virtual environment, runs the CLI outside the checkout and executes the calculator example. CI stores distributions, checksums, test XML and release evidence for seven days. Inspect before sharing. Do not upload target repositories or private logs.
+
+## Release and promotion
+
+In the same disposable checkout, run the local drill only on a trusted build.
+
+```bash
+devswarm release provenance --artifact dist/*.whl --output-dir evidence
+devswarm release stage-and-rollback --artifact dist/*.whl --provenance evidence/provenance.json --output-dir evidence
+devswarm release promote --provenance evidence/provenance.json --staging evidence/staging_record.json --rollback evidence/rollback_drill.json --owner ci-dry-run --output-dir evidence
+```
+
+Provenance binds a local SHA-256, Git HEAD, source scan and run ID. The self-generated SBOM lists the build environment, including development dependencies. Neither document is an external attestation. Staging extracts the same wheel into both test slots and measures a copy and CLI recheck. A different previous release and production recovery remain untested. The dry run records an awaiting-authorization decision. It grants no publication or deployment authority. Never pass live production authorization in CI. Publication requires separate owner review of the exact commit, CI results, artifact digests, notes and destination.
+
+## Service Level Objectives
+
+The maintainer owns release decisions. The illustrative 99% availability and ten-second local rollback goals are unmeasured service targets. For each drill, inspect the policy digest, CLI/config checks, staging result, artifact SHA and measured rollback time.
 
 ## Incident-to-Backlog Workflow
 
-- **Triage**: Any staging smoke failure, digest mismatch, policy violation, failed rollback drill, or escaped defect automatically halts promotion.
-- **Incident Logging & Backlog Link**: Record incident ID, affected `commit_sha`, `artifact_digest`, and root cause in the engineering backlog (`docs/OPERATIONS_RUNBOOK.md#incident-to-backlog-workflow` / `.swarm/operations/incidents.jsonl`) with an assigned fix owner before re-enabling promotion.
-- **Weekly DORA Review**: Track deployment frequency, lead time for changes, failed deployment recovery time, change fail rate, deployment rework rate, and 30-day escaped defects per service (`record_dora_snapshot`).
+Stop promotion on failed checks, mismatched evidence, escaped defects or an incident. Privately record the affected commit, digest, impact, cause, corrective owner and reproduction. Add a regression and repeat verification before resuming. Review actual failures and release lead times weekly when there is activity. The DORA snapshot helper records supplied measurements only.

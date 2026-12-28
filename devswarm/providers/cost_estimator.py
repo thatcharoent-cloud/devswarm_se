@@ -8,7 +8,6 @@ and Reviewer roles before any API calls are executed.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from devswarm.platform.budget import CloudBudgetTracker
 from devswarm.providers.registry import ProviderRegistry
@@ -86,7 +85,7 @@ class CostEstimator:
         max_budget = self.tracker.max_cloud_usd_run
 
         lines = [
-            f"# 💰 Pre-Flight Cost Estimate for Swarm Run",
+            "# 💰 Pre-Flight Cost Estimate for Swarm Run",
             f"**Goal:** `{goal}`",
             "",
             "| Role | Provider | Model | Est. Input | Est. Output | Est. Cost (USD) |",
