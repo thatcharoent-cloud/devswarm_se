@@ -42,3 +42,13 @@ The maintainer owns release decisions. The illustrative 99% availability and ten
 ## Incident-to-Backlog Workflow
 
 Stop promotion on failed checks, mismatched evidence, escaped defects or an incident. Privately record the affected commit, digest, impact, cause, corrective owner and reproduction. Add a regression and repeat verification before resuming. Review actual failures and release lead times weekly when there is activity. The DORA snapshot helper records supplied measurements only.
+
+## Maintainer routine
+
+Aim for a weekly review of genuine reports and pull requests. This is a planning cadence with no response guarantee. Move security concerns to the [private route](../SECURITY.md) and limit exposure of sensitive content. Request a sanitized reproduction. Track affected SHA, severity, owner decision, linked fix, regression and release. Close duplicates with the actual reference. Credit real contributors separately from maintainer work.
+
+Ask another human to review external changes when practical. Check that changes stay in scope and that untrusted PRs receive no secrets or privileged execution. Reproduce safety-sensitive behavior independently in a disposable checkout. Require passing checks on the commit being considered and document significant decisions.
+
+Only the owner can authorize settings changes or publication. Proposed after CI runs on the default branch, require both verify-and-package jobs (Python 3.11 and 3.13) by the names GitHub actually reports. Block force pushes and branch deletion. Prefer PRs and resolved discussions. Avoid making a solo maintainer depend on an unavailable second approver. Confirm the issue forms and security policy link render after the files reach the default branch.
+
+Suggested labels include bug, docs, enhancement, good first issue, help wanted, needs reproduction and blocked. Reserve security for already public hardening work. Suggested description is “A Python CLI for human-reviewed development with scoped Git worktrees, approval gates and an offline demo.” Suggested topics are ai-agents, multi-agent-systems, developer-tools, software-engineering, git-worktree, llm and python. These recommendations make no remote changes.

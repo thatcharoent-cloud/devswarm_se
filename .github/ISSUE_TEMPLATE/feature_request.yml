@@ -1,0 +1,29 @@
+name: Feature request
+description: Describe a developer workflow that is hard to complete today
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Send vulnerability reports privately via SECURITY.md. Omit secrets, private code and credentials.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Developer problem
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Small example use case
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Current workaround and its limitations
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior and a check for success
+    validations:
+      required: true

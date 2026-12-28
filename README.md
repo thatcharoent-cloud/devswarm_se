@@ -88,3 +88,5 @@ python -m pytest -q
 The [architecture](docs/ARCHITECTURE.md) distinguishes runtime behavior from proposed checks. See the [verification ledger](docs/IMPLEMENTATION_STATUS.md) for known failures. The test suite is in `tests/`. Start with `main.py` for the CLI, `devswarm/dev_orchestrator.py` and `devswarm/pipeline.py` for the run workflow, and `config/` for roles, providers, and quality checks. Packaging and release procedures for DevSwarm are documented in the [operations runbook](docs/OPERATIONS_RUNBOOK.md).
 
 DevSwarm is licensed under the [MIT License](LICENSE).
+
+See [Contributing](CONTRIBUTING.md) for a clean setup and review process. Read the [code of conduct](CODE_OF_CONDUCT.md), report vulnerabilities [privately](SECURITY.md), and check the [changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md) before proposing work.

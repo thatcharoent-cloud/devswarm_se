@@ -40,8 +40,8 @@ Inspected adapter HTTP fixtures, mock search, Docker argument/refusal tests and 
 |---|---|---|---|
 | 2 | DS-020, DS-021, DS-022 | COMPLETE | 1, disposable mock walkthrough |
 | 3 | DS-030, DS-031, DS-032 | COMPLETE | 2, workflow and clean build |
-| 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | IN_PROGRESS | 3, safety audit and regressions |
-| 5 | DS-050, DS-051, DS-052 | NOT_STARTED | 4, owner approved project contact |
+| 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | COMPLETE | 3, safety audit and regressions |
+| 5 | DS-050, DS-051, DS-052 | COMPLETE | 4, owner approved project contact |
 | 6 | DS-060, DS-061, DS-062 | NOT_STARTED | 1–5, 0.3.0rc1 approved subject to uniqueness |
 | 7 | DS-070, DS-071, DS-072 | NOT_STARTED | 6, owner review and genuine evidence |
 | 8 | Presets, evidence export, PR integration, evaluation, stacks, dashboard | DEFERRED | 7, feedback and explicit owner decision per proposal |
@@ -72,7 +72,7 @@ AC-031 local PASS. `python -m pytest -q -rs --junitxml=results.xml` 230 passed, 
 
 ## Phase 4 — Safety and correctness evidence
 
-**IN_PROGRESS.** Depends on 2038cd8. Review found wildcard code consent, provider-name exceptions, empty acknowledgments, research before consent, unprotected QA edits, missing task checkpoints and permissive dashboard requests. Test plan below uses only isolated fixtures.
+**COMPLETE · GO for offline scope.** Depends on 2038cd8. Review found wildcard code consent, provider-name exceptions, empty acknowledgments, research before consent, unprotected QA edits, missing task checkpoints and permissive dashboard requests. Test plan below uses only isolated fixtures.
 
 | Task | Implementation and acceptance test |
 |---|---|
@@ -86,3 +86,34 @@ AC-031 local PASS. `python -m pytest -q -rs --junitxml=results.xml` 230 passed, 
 | DS-047 | events and outbound_filter. Verify redaction including nested arguments, no raw default payload. |
 | DS-048 | platform/release and disposable staging tests. Require digest, actual artifacts and approval boundaries. |
 | DS-049 | demo, E2E checks and README. Run independent fixture checks. No live pilot claim. |
+
+**Acceptance and review on 1183bb91c0514be2d97393f2bf7dcbe7d26ad8b6.** Each DS-04x row is its plan criterion. Files in the table are under devswarm or devswarm/platform unless noted. Regression coverage in tests/devswarm includes test_safety_contracts throughout.
+
+- DS-040 PASS. Scoped consent to provider and optional model, removed name bypasses, gated diagnostics and research, tightened budget checks. Also changed providers/doctor, platform/{budget,config_loader}, tests for outbound filter and self healing. No current live provider verification.
+- DS-041 PASS. Scope, protected paths, QA contract checks and disposable escaping symlinks covered by guard, security escape and package reconciliation regressions.
+- DS-042 PASS. Marker actor, artifact and policy checks, exact SHA acceptance, risk decision and disabled automatic design approval. Approval and pipeline gate tests. Local records depend on trusted operator access.
+- DS-043 PASS. Tests freeze QA paths and contents, require positive E2E evidence and detect changed candidates. Removed fabricated baseline failures from pipeline. Scripted RED in test_docs_and_qa_coverage only. Updated agents/qa_schema, gates and coordinator. No live browser evidence.
+- DS-044 PASS. Stale automatic retries blocked, manual checkpoints preserved. Tested crash recovery, stop, limits and resume with retained roles. Budget estimates depend on correct pricing.
+- DS-045 PASS. Invalid agents/plan_schema plans, conflicts, failed verdicts and missing, corrupted, unknown or unfinished task state block acceptance. Risk acceptance cannot substitute for resolving tasks. See test_approval and test_swarm_completeness.
+- DS-046 PASS. Loopback enforcement and dashboard action checks tested, including bad requests. Trusted local read access remains. See CONFIGURATION.md.
+- DS-047 PASS. Recursive payload, environment and manifest redaction regressions, opt-in logging warnings. Does not detect every sensitive string. Keep state private.
+- DS-048 PASS. test_milestone4_release covers missing and changed evidence and authorization denial. Disposable local stage with same-wheel rollback in 0.6028s. No promotion.
+- DS-049 PASS for mock pilot only. README and demo tests distinguish simulated steps, real Git and three real fixture passes from fresh wheel. Browser, Docker, live comparison and full-stack pilot DEFERRED.
+
+**Verification and remediation.** Disposable `python -m pytest -q -rs` runs passed 249, then 251 passed and 1 failed when stale-branch protection blocked manual recovery. Restricted that check to automatic retries and passed 258. Review identified missing task evidence and dangling package links. 263 passed after task changes, then `python -m pytest -q tests/devswarm/test_safety_contracts.py tests/devswarm/test_approval.py` passed 41 in 5.77s after link fixes. Final clean local clone, Phase 3 runbook commands and actionlint passed, including metadata, digest, wheel smoke and local dry run. `python -m pytest -q -rs --junitxml=results.xml` passed 265 in 37.04s, 0 failed/skipped. Ruff 409 existing, 0 new. Removed 12 resolved entries from scripts/ruff-baseline.txt. git diff --check clean. No comprehensive security assessment implied. Next DS-050.
+
+## Phase 5 — Contributor experience and maintenance
+
+**COMPLETE · GO.** Phase 4 on 1183bb9 passed. The only tracked GitHub file was CI. Existing provider fixtures and the runbook offer an offline entry point. Avoid leaking private details, promising a response schedule or changing settings.
+
+| Task | Plan and gate |
+|---|---|
+| DS-050 | Link CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG, docs/ROADMAP in README. Use the owner-approved contact for this project only. Reproduce setup in a clean venv and check links and policy consistency (AC-050/053). |
+| DS-051 | Add .github issue forms, private reporting link, PR template and six bounded proposals in docs/ROADMAP. Check YAML fields, minimal data requests, acceptance checks and scope in tests/devswarm/test_contributing.py (AC-051/052). |
+| DS-052 | Document weekly intake and maintainer-only decisions, branch checks, proposed description and topics in docs/OPERATIONS_RUNBOOK. Compare with actual workflow and run offline suite (AC-050/051). |
+
+**Implementation and verification.** DS-050 COMPLETE. AC-050/053 PASS. Reproduced the entire bash block from CONTRIBUTING.md with an empty venv and a local wheel cache in a disposable Git snapshot. pip check, config validation, mock doctor, fresh demo (4ccf67d114e1, three tests), compileall, Ruff (409 existing, 0 new), `PIP_NO_INDEX=1 python -m pytest -q -rs` passed 268 in 36.52s with 0 failures/skips. Provider and outbound tests alone passed 15 in 6.81s. Address explicitly approved by owner for both local policies. Delivery and institutional email policy not tested. No SLA or enforcement team assumed.
+
+DS-051 COMPLETE. AC-051/052 PASS. `python -m pytest -q tests/devswarm/test_contributing.py tests/devswarm/test_configuration.py` passed 16 in 0.76s including internal document links, PR disclosures and form YAML checks. Compared with [issue form syntax](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms). Reviewed six draft issues against CLI, doctor, demo, CI, link test and rollback drill gaps. No public issues created.
+
+DS-052 COMPLETE. AC-050/051 PASS. Runbook recommendations match the two matrix jobs. Reviewed prior source version and commit history, labels, triage and reporting instructions. No remote policies changed. Verify hosted rendering and policy link only once on default branch. pytest-asyncio emits a fixture-scope deprecation warning. Git diff --check clean. Next DS-060.
