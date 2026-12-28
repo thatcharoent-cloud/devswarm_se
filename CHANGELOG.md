@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+No additional product changes recorded.
+
+## [0.3.0rc1](docs/RELEASE_NOTES.md) — local candidate
+
 ### Added
 
 - Offline calculator walkthrough with disposable Git branches, independent fixture tests and optional human design pause (71ff6c9).
 - Tracked CI, Ruff regression baseline and distribution inventory and installation checks (2038cd8).
-- Contributor guidance, private reporting policies, issue forms and maintainer workflow.
+- Contributor guidance, private reporting policies, issue forms and maintainer workflow (a0aa2b8).
 
 ### Changed
 

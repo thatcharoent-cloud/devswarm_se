@@ -42,7 +42,7 @@ Inspected adapter HTTP fixtures, mock search, Docker argument/refusal tests and 
 | 3 | DS-030, DS-031, DS-032 | COMPLETE | 2, workflow and clean build |
 | 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | COMPLETE | 3, safety audit and regressions |
 | 5 | DS-050, DS-051, DS-052 | COMPLETE | 4, owner approved project contact |
-| 6 | DS-060, DS-061, DS-062 | NOT_STARTED | 1–5, 0.3.0rc1 approved subject to uniqueness |
+| 6 | DS-060, DS-061, DS-062 | IN_PROGRESS | 1–5, 0.3.0rc1 approved subject to uniqueness |
 | 7 | DS-070, DS-071, DS-072 | NOT_STARTED | 6, owner review and genuine evidence |
 | 8 | Presets, evidence export, PR integration, evaluation, stacks, dashboard | DEFERRED | 7, feedback and explicit owner decision per proposal |
 
@@ -117,3 +117,15 @@ AC-031 local PASS. `python -m pytest -q -rs --junitxml=results.xml` 230 passed, 
 DS-051 COMPLETE. AC-051/052 PASS. `python -m pytest -q tests/devswarm/test_contributing.py tests/devswarm/test_configuration.py` passed 16 in 0.76s including internal document links, PR disclosures and form YAML checks. Compared with [issue form syntax](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms). Reviewed six draft issues against CLI, doctor, demo, CI, link test and rollback drill gaps. No public issues created.
 
 DS-052 COMPLETE. AC-050/051 PASS. Runbook recommendations match the two matrix jobs. Reviewed prior source version and commit history, labels, triage and reporting instructions. No remote policies changed. Verify hosted rendering and policy link only once on default branch. pytest-asyncio emits a fixture-scope deprecation warning. Git diff --check clean. Next DS-060.
+
+## Phase 6 — Local release candidate
+
+**IN_PROGRESS.** Phase 5 passed on a0aa2b877b72ad7a6995d427356248c88b09e9cd. Inspect version metadata, release help and runbook before building. Reuse the Phase 3 local drill. Separate later handoff documents from the exact tested source commit.
+
+| Task | Plan and gate |
+|---|---|
+| DS-060 | AC-060. Compare owner-approved 0.3.0rc1 against local tags, public GitHub releases and tags and PyPI. Update pyproject.toml, CHANGELOG and docs/RELEASE_NOTES.md. Check archive metadata and installed package version. |
+| DS-061 | AC-061/062. Build clean HEAD. Repeat all runbook checks with temporary Git and HOME, validated actions, no-index dependencies and a fresh installed demo. Independently inspect digests, scan, provenance and staging results. Keep versioned local files outside Git. |
+| DS-062 | AC-063. Record SHA and digests in this ledger. Supply checklist and upgrade guidance. No remote CI, tags, publication or production approval. Recheck availability before publishing. |
+
+**Initial checks.** On 2026-12-28 UTC, `git tag --list` empty. Public GETs of [tags](https://api.github.com/repos/thatcharoent-cloud/devswarm_se/tags) and [releases](https://api.github.com/repos/thatcharoent-cloud/devswarm_se/releases) returned HTTP 200 with empty lists. [PyPI JSON](https://pypi.org/pypi/devswarm-se/json) returned 404. No known public version collision. Deleted or private publications and future availability cannot be inferred. Reviewed `devswarm release --help` in disposable checkout. Python 3.11 grammar parsing of tracked Python files succeeded using Python 3.13 ast. No 3.11 runtime result implied.

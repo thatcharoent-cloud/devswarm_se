@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "devswarm-se"
-version = "0.2.0"
+version = "0.3.0rc1"
 description = "Human-reviewed software engineering workflows with isolated Git worktrees and deterministic quality gates."
 readme = "README.md"
 requires-python = ">=3.11"
