@@ -72,6 +72,7 @@ from devswarm.platform.readiness import (
 from devswarm.platform.sandbox import Sandbox, DockerSandbox, MockSandbox
 from devswarm.platform.taskqueue import TaskQueue, SwarmTask, TaskState
 from devswarm.platform.worktrees import WorktreeManager, GitConflictError
+from devswarm.tools.fs_tools import SecurityPathError, resolve_safe_path
 from devswarm.tools.repo_map import generate_repo_map
 from devswarm.self_healing import TaskAttemptManager, CloudEscalationHandler, extract_failure_diagnostics
 from devswarm.scheduler import TwoPoolScheduler
@@ -911,7 +912,7 @@ class DevOrchestrator:
                     task_id=current_task.id,
                     write_scope=current_task.write_scope,
                 )
-                verified_modified = sorted(set(actual_changed or list(task_res.files_modified)))
+                verified_modified = sorted(set(actual_changed))
 
                 gate_res = await self.gate_runner.run_suite(
                     worktree_dir=session.worktree_path,
@@ -961,7 +962,7 @@ class DevOrchestrator:
                                 print(f"   [{g_name}] {msg}")
 
                     diagnostics_feedback = extract_failure_diagnostics(gate_res)
-                    repair_res = await self._execute_task_work(
+                    await self._execute_task_work(
                         current_task,
                         session,
                         additional_instructions=diagnostics_feedback,
@@ -971,7 +972,7 @@ class DevOrchestrator:
                         task_id=current_task.id,
                         write_scope=current_task.write_scope,
                     )
-                    all_modified = sorted(set(all_modified + actual_changed + list(repair_res.files_modified or [])))
+                    all_modified = sorted(set(actual_changed))
 
                     gate_res = await self.gate_runner.run_suite(
                         worktree_dir=session.worktree_path,
@@ -1013,8 +1014,11 @@ class DevOrchestrator:
 
                     recent_code = ""
                     for w_file in current_task.write_scope:
-                        w_p = session.worktree_path / w_file
-                        if w_p.exists():
+                        try:
+                            w_p, rel = resolve_safe_path(w_file, session.worktree_path)
+                        except (SecurityPathError, OSError, RuntimeError):
+                            continue
+                        if w_p.is_file() and rel == w_file.removeprefix("./"):
                             recent_code += f"# {w_file}\n" + w_p.read_text(encoding="utf-8")[:1500] + "\n"
 
                     advice = await self.escalation_handler.request_debug_advice(
@@ -1028,7 +1032,7 @@ class DevOrchestrator:
                     if advice:
                         print(f"💡 Cloud debugger provided advice for [{current_task.id}]. Local coder applying patch...")
                         self.event_log.emit("cloud_escalation_advice_received", task_id=current_task.id)
-                        cloud_fix_res = await self._execute_task_work(
+                        await self._execute_task_work(
                             current_task,
                             session,
                             additional_instructions=advice,
@@ -1037,7 +1041,7 @@ class DevOrchestrator:
                             task_id=current_task.id,
                             write_scope=current_task.write_scope,
                         )
-                        all_modified = sorted(set(all_modified + actual_changed + list(cloud_fix_res.files_modified or [])))
+                        all_modified = sorted(set(actual_changed))
                         gate_res = await self.gate_runner.run_suite(
                             worktree_dir=session.worktree_path,
                             modified_files=all_modified,
@@ -1162,13 +1166,32 @@ class DevOrchestrator:
                     await self.client.unload_model(self.model)
                 self.tasks_since_last_unload = 0
 
+    def _valid_review_target(self, name: str, scope: list[str]) -> bool:
+        """A reviewer may narrow the approved scope, never extend it."""
+        if any(char in name for char in "*?[]\\"):
+            return False
+        try:
+            target, rel = resolve_safe_path(name, self.repo_path)
+            return (rel == name and not target.is_dir() and rel not in self.worktrees.frozen_tests
+                    and self.worktrees.matches_scope(rel, scope))
+        except (SecurityPathError, OSError, RuntimeError):
+            return False
+
     async def _candidate_checks(self) -> tuple[str, GateSuiteResult]:
         """Bind cumulative gate evidence to the checked-out, unchanged integration commit."""
         sha = resolve_git_sha(self.repo_path, self.worktrees.integration_branch)
+        if not sha or resolve_git_sha(self.repo_path, "HEAD") != sha or self.worktrees.get_changed_files():
+            return sha, GateSuiteResult(passed=False, summary="Candidate is not clean before verification")
+        # Run the entire suite, but determine risk from the complete Git diff.
+        paths = self.worktrees.candidate_paths(sha)
         result = await self.gate_runner.run_suite(worktree_dir=self.repo_path, modified_files=[])
-        if (not sha or resolve_git_sha(self.repo_path, "HEAD") != sha
+        if (resolve_git_sha(self.repo_path, self.worktrees.integration_branch) != sha
+                or resolve_git_sha(self.repo_path, "HEAD") != sha
                 or self.worktrees.get_changed_files()):
             return sha, GateSuiteResult(passed=False, summary="Candidate changed during verification")
+        flagged = self.gate_runner.security_scanner.check_high_risk_paths(paths)
+        result.high_risk_files = sorted(set(result.high_risk_files).union(flagged))
+        result.has_high_risk_changes |= bool(flagged)
         for path, content in self.worktrees.frozen_tests.items():
             file = self.repo_path / path
             if (not file.is_file() or file.resolve() != file
@@ -1253,10 +1276,12 @@ class DevOrchestrator:
 
         task_summaries = [t.to_dict() for t in all_tasks]
         review_round = 1
+        original_scope = list(dict.fromkeys(ws for task in all_tasks for ws in task.write_scope))
         review_report = await reviewer.review_run(
             goal=self.goal,
             base_commit=self.worktrees.base_commit,
-            integration_branch=self.worktrees.integration_branch,
+            integration_branch=candidate_sha,
+            diff_files=self.worktrees.candidate_paths(candidate_sha) if candidate_sha else [],
             task_summaries=task_summaries,
             current_active_model=self.model,
             gate_result=cum_gate_res,
@@ -1271,17 +1296,14 @@ class DevOrchestrator:
             and (review_report.verdict == "REQUEST_CHANGES" or not cum_gate_res.passed)
             and review_round <= max_review_rounds
         ):
-            fix_files: list[str] = []
-            for finding in review_report.findings:
-                if finding.severity == "important" and finding.file and finding.file != "unknown":
-                    if finding.file not in fix_files:
-                        fix_files.append(finding.file)
-            if not fix_files:
-                for t in all_tasks:
-                    for ws in t.write_scope:
-                        if ws not in fix_files:
-                            fix_files.append(ws)
-            fix_files = fix_files[: self.max_files_per_task]
+            requested = list(dict.fromkeys(
+                f.file for f in review_report.findings
+                if f.severity == "important" and f.file and f.file != "unknown"
+            ))
+            if any(not self._valid_review_target(name, original_scope) for name in requested):
+                self.event_log.emit("review_remediation_blocked", args={"round": review_round})
+                break
+            fix_files = (requested or original_scope)[: self.max_files_per_task]
             if not fix_files:
                 break
 
@@ -1336,7 +1358,8 @@ class DevOrchestrator:
             review_report = await reviewer.review_run(
                 goal=self.goal,
                 base_commit=self.worktrees.base_commit,
-                integration_branch=self.worktrees.integration_branch,
+                integration_branch=candidate_sha,
+                diff_files=self.worktrees.candidate_paths(candidate_sha) if candidate_sha else [],
                 task_summaries=task_summaries,
                 current_active_model=self.model,
                 gate_result=cum_gate_res,

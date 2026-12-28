@@ -12,6 +12,10 @@ Use a trusted launcher directory separate from the target. Keep one state direct
 
 ## Safety changes
 
+Use a nonempty `gates` mapping in `gates.yaml`. Write `enabled` and `required` as YAML booleans and set `timeout_s` to a positive, finite number. Supply a command for enabled command gates. The built-in security scan and optional E2E override have separate handling. Validation rejects malformed entries before running the suite. Use worktree-relative paths without parent traversal or symlinks.
+
+Both sides of a rename count toward high-risk changes. An important review finding that names a file outside the approved task scopes stops automatic remediation. Inspect the finding and update the approved plan if the scope needs to change.
+
 Design approval always requires a human. The legacy auto-approval option is refused. An old run may need fresh approvals when policy or reviewed files change. Never remove planning or verification roles during resume. A stale task branch or missing checkpoint needs manual inspection. Preserve the branch and any uncommitted work before choosing recovery. Prefer a fresh run when in doubt.
 
 The dashboard only binds to loopback. Use a trusted single-user workstation. POST actions require same-origin JSON and a dashboard action header, or a configured bearer token with actor attribution. If DEVSWARM_DASHBOARD_TOKEN is set, use the CLI for approvals because the browser supplies no token. Read access is local and unauthenticated. This is not a public service.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import re
 import shutil
@@ -354,18 +355,29 @@ def promote_release(
     if sha256_file(art_path) != digest:
         raise ReleaseGateError("Artifact digest changed since provenance generation.")
 
-    if not prov.get("security_scan", {}).get("passed", False):
+    if prov.get("security_scan", {}).get("passed") is not True:
         raise ReleaseGateError("Provenance security scan did not pass.")
 
     if stg.get("artifact_digest") != digest or stg.get("commit_sha") != commit_sha:
         raise ReleaseGateError("Staging record does not match provenance artifact digest / commit SHA.")
-    if not stg.get("smoke_passed", False):
+    if stg.get("smoke_passed") is not True:
         raise ReleaseGateError("Staging smoke tests did not pass.")
 
     if rb.get("artifact_digest") != digest or rb.get("commit_sha") != commit_sha:
         raise ReleaseGateError("Rollback drill does not match provenance artifact digest / commit SHA.")
-    if not rb.get("rollback_passed", False) or not rb.get("rto_met", False):
+    if rb.get("rollback_passed") is not True or rb.get("rto_met") is not True:
         raise ReleaseGateError("Rollback drill did not pass within RTO target.")
+    for evidence in (stg, rb):
+        checks = evidence.get("checks")
+        required = {"config_validate", "cli_help", "health_probe"}
+        if (not isinstance(checks, list) or len(checks) != len(required)
+                or any(not isinstance(c, dict) or not isinstance(c.get("check"), str)
+                       or c.get("passed") is not True or type(c.get("exit_code")) is not int
+                       or c["exit_code"] != 0 for c in checks)
+                or {c["check"] for c in checks} != required):
+            raise ReleaseGateError("Incomplete or failed staging or rollback checks.")
+    if type(live_prod_authorized) is not bool:
+        raise ReleaseGateError("Production authorization must be an explicit boolean.")
 
     clean_owner = owner.strip()
     if not clean_owner:
@@ -375,6 +387,11 @@ def promote_release(
     missing_slos = [k for k in required_slo_keys if not slo_targets.get(k)]
     if missing_slos:
         raise ReleaseGateError(f"SLO definition missing required fields: {missing_slos}")
+
+    elapsed, target = rb.get("rollback_duration_s"), slo_targets["rto_seconds"]
+    if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (elapsed, target))
+            or target <= 0 or not 0 <= elapsed <= target):
+        raise ReleaseGateError("Rollback duration does not meet the promotion RTO target.")
 
     if not incident_workflow_ref.strip():
         raise ReleaseGateError("Incident-to-backlog workflow reference is required for promotion.")

@@ -196,3 +196,79 @@ def test_package_reconciliation_rejects_dangling_symlink(tmp_path, filename):
     with pytest.raises(SecurityPathError):
         PipelineController._reconcile_package_structure(controller)
     assert not outside.exists()
+
+
+async def test_candidate_preserves_risk_without_narrowing_cumulative_gates(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    orch = DevOrchestrator(repo_path=repo, swarm_dir=tmp_path / "state", goal="fixture",
+                           mock_mode=True, sandbox=MockSandbox())
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    git("init", "-b", "main")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (repo / "auth.py").write_text("value = 1")
+    (repo / "other.py").write_text("value = 2")
+    git("add", ".")
+    git("commit", "-m", "base")
+    orch.worktrees.setup_integration_branch()
+    git("mv", "auth.py", "ordinary.py")
+    git("commit", "-m", "rename")
+    _, result = await orch._candidate_checks()
+    assert result.passed
+    assert result.has_high_risk_changes and result.high_risk_files == ["auth.py"]
+    assert any("other.py" in call["command"] for call in orch.sandbox.executed_commands)
+
+
+async def test_gate_paths_are_individual_arguments(tmp_path):
+    import shlex
+
+    sandbox = MockSandbox()
+    runner = GateRunner(sandbox)
+    (tmp_path / "file name.py").write_text("value = 1")
+    await runner.run_suite(tmp_path, modified_files=["file name.py"], test_scope=["test fixture.py"])
+    commands = [shlex.split(call["command"]) for call in sandbox.executed_commands]
+    assert any("file name.py" in command for command in commands)
+    assert any("test fixture.py" in command for command in commands)
+
+
+@pytest.mark.parametrize("entry", ["null", "{enabled: 'false'}", "{timeout_s: .nan}", "{command: 12}",
+                                  "{type: builtin_security_scan, command: pytest}"])
+def test_malformed_gate_cannot_leave_partial_suite(tmp_path, monkeypatch, entry):
+    from devswarm.platform.config_loader import validate_all_configs
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/gates.yaml").write_text(
+        "gates:\n  compile: {command: 'python -m compileall .'}\n  test: " + entry + "\n"
+    )
+    ok, errors, _ = validate_all_configs()
+    assert not ok and "gates.yaml" in str(errors)
+    with pytest.raises(ValueError, match="gates.yaml"):
+        GateRunner(MockSandbox())
+
+
+def test_dashboard_blocks_unverifiable_readiness_and_skips_aliases(tmp_path, monkeypatch):
+    from devswarm.dashboard import ApprovalManager, DashboardDataProvider
+
+    run = tmp_path / "runs" / "candidate"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text("[]")
+    (run / "READINESS.json").write_text('{"state": "merge-ready"}')
+    (run.parent / "alias").symlink_to(run, target_is_directory=True)
+
+    def unavailable(*args, **kwargs):
+        raise ValueError("private details")
+
+    monkeypatch.setattr(ApprovalManager, "inspect_readiness", unavailable)
+    provider = DashboardDataProvider(tmp_path)
+    summary, = provider.list_runs()
+    assert summary["run_id"] == "candidate"
+    for item in (summary, provider.get_run_detail("candidate")):
+        assert item["readiness"]["state"] == "blocked"
+        assert "private details" not in json.dumps(item)

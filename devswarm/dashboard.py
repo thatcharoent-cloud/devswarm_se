@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from devswarm.approval import ApprovalManager
 from devswarm.pipeline import PipelineController
 from devswarm.platform.events import EventLog
-from devswarm.platform.readiness import ReadinessRecord, default_operator_actor
+from devswarm.platform.readiness import READINESS_FILENAME, default_operator_actor
 from devswarm.platform.sandbox import MockSandbox
 
 
@@ -31,13 +31,21 @@ class DashboardDataProvider:
         self.swarm_dir = Path(swarm_dir).resolve()
         self.runs_dir = self.swarm_dir / "runs"
 
+    def _readiness(self, run_id: str) -> dict[str, Any] | None:
+        if not (self.runs_dir / run_id / READINESS_FILENAME).is_file():
+            return None
+        try:
+            return ApprovalManager(swarm_dir=self.swarm_dir).inspect_readiness(run_id=run_id).to_dict()
+        except Exception:
+            return {"state": "blocked", "blockers": ["Unable to verify current readiness."]}
+
     def list_runs(self) -> list[dict[str, Any]]:
         """Return summary metadata for all recorded runs (newest first)."""
         if not self.runs_dir.exists():
             return []
         runs: list[dict[str, Any]] = []
         for d in sorted(self.runs_dir.iterdir(), reverse=True):
-            if not d.is_dir():
+            if d.is_symlink() or not d.is_dir() or not re.fullmatch(r"[A-Za-z0-9_-]+", d.name):
                 continue
             manifest_path = d / "manifest.json"
             manifest = {}
@@ -47,14 +55,9 @@ class DashboardDataProvider:
                 except Exception:
                     pass
             tasks = self._read_tasks(d / "tasks.db")
-            readiness_info: dict[str, Any] | None = None
-            try:
-                rec = ApprovalManager(swarm_dir=self.swarm_dir).inspect_readiness(run_id=d.name)
-                readiness_info = rec.to_dict()
-            except Exception:
-                rec = ReadinessRecord.load(d)
-                if rec is not None:
-                    readiness_info = rec.to_dict()
+            if not isinstance(manifest, dict):
+                manifest = {}
+            readiness_info = self._readiness(d.name)
             runs.append({
                 "run_id": d.name,
                 "goal": manifest.get("goal", ""),
@@ -95,13 +98,9 @@ class DashboardDataProvider:
         spec_md = (artifacts_dir / "spec.md").read_text(encoding="utf-8") if (artifacts_dir / "spec.md").exists() else ""
         arch_md = (artifacts_dir / "architecture.md").read_text(encoding="utf-8") if (artifacts_dir / "architecture.md").exists() else ""
         pr_md = (run_dir / "PR.md").read_text(encoding="utf-8") if (run_dir / "PR.md").exists() else ""
-        readiness_info: dict[str, Any] | None = None
-        try:
-            readiness_info = ApprovalManager(swarm_dir=self.swarm_dir).inspect_readiness(run_id=run_id).to_dict()
-        except Exception:
-            rec = ReadinessRecord.load(run_dir)
-            if rec is not None:
-                readiness_info = rec.to_dict()
+        readiness_info = self._readiness(run_id)
+        if not isinstance(manifest, dict):
+            manifest = {}
 
         return {
             "run_id": run_id,

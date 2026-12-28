@@ -97,3 +97,15 @@ def test_provider_registry_offline_fallback():
     assert provider.name == "mock"
     assert model
 
+
+
+@pytest.mark.parametrize("reported", [-1.0, float("nan"), float("inf")])
+def test_invalid_cost_cannot_reduce_spending_or_release_reservation(reported, monkeypatch):
+    monkeypatch.delenv("MAX_CLOUD_USD", raising=False)
+    tracker = CloudBudgetTracker(max_cloud_usd_run=1.0)
+    reservation = tracker.reserve("backend", "fixture", "model", 0.75)
+    with pytest.raises(CloudBudgetExceededError):
+        tracker.commit(reservation, reported)
+    assert tracker.spent_usd_total == 0 and tracker.reserved_usd == 0.75
+    with pytest.raises(CloudBudgetExceededError):
+        tracker.reserve("backend", "fixture", "model", 0.5)

@@ -117,6 +117,34 @@ def validate_bindings(config: dict, role_config: dict) -> list[str]:
     return errors
 
 
+class GateConfigurationError(ValueError):
+    """The configured suite cannot be used safely."""
+
+
+def validated_gates(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Validate the entire suite before accepting any gate at runtime."""
+    gates = config.get("gates")
+    if not isinstance(gates, dict) or not gates:
+        raise GateConfigurationError("gates.yaml: 'gates' must be a non-empty mapping")
+    for name, gate in gates.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(gate, dict):
+            raise GateConfigurationError("gates.yaml: each named gate must be a mapping")
+        for key in ("enabled", "required"):
+            if not isinstance(gate.get(key, True), bool):
+                raise GateConfigurationError(f"gates.yaml: {name}.{key} must be boolean")
+        timeout = gate.get("timeout_s", 30)
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+            raise GateConfigurationError(f"gates.yaml: invalid timeout_s for {name}")
+        if name in {"compile", "lint", "test", "e2e"} and gate.get("type", "command") != "command":
+            raise GateConfigurationError(f"gates.yaml: {name} must be a command gate")
+        command = gate.get("command", "")
+        if not isinstance(command, str):
+            raise GateConfigurationError(f"gates.yaml: command for {name} must be a string")
+        if gate.get("enabled", True) and name not in ("security", "e2e") and not command.strip():
+            raise GateConfigurationError(f"gates.yaml: missing command for {name}")
+    return gates
+
+
 def validate_all_configs(base_dir: str | Path | None = None) -> tuple[bool, list[str], dict[str, str]]:
     """
     Validate all 5 core DevSwarm YAML configurations (syntax, schema keys, regexes, role/provider bindings).
@@ -161,9 +189,11 @@ def validate_all_configs(base_dir: str | Path | None = None) -> tuple[bool, list
                     errors.append(f"policy.yaml: invalid redaction regex #{idx}: {exc}")
 
     # 4. Validate gates.yaml
-    gates_cfg = parsed.get("gates.yaml", {})
-    if gates_cfg and not isinstance(gates_cfg.get("gates"), dict):
-        errors.append("gates.yaml: 'gates' must be a mapping")
+    if "gates.yaml" in parsed:
+        try:
+            validated_gates(parsed["gates.yaml"])
+        except ValueError as exc:
+            errors.append(str(exc))
 
     # 5. Validate models.yaml
     models_cfg = parsed.get("models.yaml", {})

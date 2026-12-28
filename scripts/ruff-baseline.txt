@@ -47,7 +47,6 @@ devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
-devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
@@ -88,12 +87,9 @@ devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable defau
 devswarm/dev_orchestrator.py PLW1510 `subprocess.run` without explicit `check` argument
 devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
-devswarm/dev_orchestrator.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/dev_orchestrator.py TRY401 Redundant exception object included in `logging.exception` call
 devswarm/dev_orchestrator.py UP017 Use `datetime.UTC` alias
 devswarm/dev_orchestrator.py UP035 Import from `collections.abc` instead: `Callable`
-devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
-devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
 devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
 devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
 devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
@@ -102,7 +98,6 @@ devswarm/gates.py F401 `devswarm.platform.events.truncate_output` imported but u
 devswarm/gates.py F401 `devswarm.platform.sandbox.CommandResult` imported but unused
 devswarm/gates.py F401 `typing.Any` imported but unused
 devswarm/gates.py PLW1510 `subprocess.run` without explicit `check` argument
-devswarm/gates.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/gates.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/llm/mock_llm.py F401 `dataclasses.field` imported but unused
 devswarm/llm/mock_llm.py F401 `devswarm.llm.types.LLMAPIError` imported but unused
@@ -195,7 +190,6 @@ devswarm/platform/taskqueue.py SIM118 Use `key in dict` instead of `key in dict.
 devswarm/platform/taskqueue.py SIM118 Use `key in dict` instead of `key in dict.keys()`
 devswarm/platform/taskqueue.py SIM118 Use `key in dict` instead of `key in dict.keys()`
 devswarm/platform/worktrees.py F401 `typing.Any` imported but unused
-devswarm/platform/worktrees.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/pr.py BLE001 Do not catch blind exception: `Exception`
 devswarm/providers/anthropic_adapter.py BLE001 Do not catch blind exception: `Exception`
 devswarm/providers/anthropic_adapter.py BLE001 Do not catch blind exception: `Exception`

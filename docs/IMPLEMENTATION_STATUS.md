@@ -203,3 +203,18 @@ The owner authorized a push of `codex/devswarm-readiness` and CI fixes only. No 
 ## Phase 8 — Future direction
 
 **DEFERRED · NO-GO.** Provider presets, evidence export, PR integration, benchmarks, additional stacks and dashboard expansion each require evidence of need, compatibility review, scope, tests and an explicit owner decision. No implementation started.
+
+## [PR #1](https://github.com/thatcharoent-cloud/devswarm_se/pull/1) — final code review
+
+**PR-01 COMPLETE locally.** Review of bf76534 identified gaps in candidate risk classification, file scope and evidence validation. The changes below are in the same commit as this entry. See [PR checks](https://github.com/thatcharoent-cloud/devswarm_se/pull/1/checks) for hosted results by revision.
+
+| Task | Files | Acceptance evidence |
+|---|---|---|
+| PR-01a COMPLETE | `devswarm/dev_orchestrator.py`, `reviewer.py`, `platform/worktrees.py`, `tests/devswarm/test_{orchestrator_remediation,worktrees,safety_contracts}.py` | PASS. Use real Git paths, including both sides of renames, pin the review commit, reject dirty candidates and stop out-of-scope remediation. In-scope repair still drains its subtasks. |
+| PR-01b COMPLETE | `devswarm/gates.py`, `platform/config_loader.py`, `dashboard.py`, `tests/devswarm/test_safety_contracts.py` | PASS. Reject malformed gate entries and unsafe paths, preserve filename arguments, skip symlinked run aliases and block unverifiable readiness. |
+| PR-01c COMPLETE | `devswarm/platform/{budget,release}.py`, `tests/devswarm/test_{cloud_budget,milestone4_release}.py` | PASS. Invalid costs preserve reservations. Promotion rejects misleading flags, missing checks and excessive rollback duration. |
+| PR-01d COMPLETE | `docs/CONFIGURATION.md`, `CHANGELOG.md`, `docs/IMPLEMENTATION_STATUS.md`, `scripts/ruff-baseline.txt` | PASS. Document the stricter behavior. Removed six resolved lint entries and added none. |
+
+Verification used disposable Git fixtures, offline wheels and mock providers. Eleven focused cases failed before correction and passed after it. The intermediate suite passed 282 tests. After review and additional fixes, `python -m pip install -e .`, `devswarm --help`, `devswarm config validate` (five files), `devswarm providers doctor --mock` and `python -m pytest -q -rs` passed (286 passed in 45.41s, zero failures or skips). `python scripts/check_lint.py` reported 402 existing findings and zero new. `git diff --check` passed.
+
+**Decision — GO for PR checks only.** GitHub operations authorized. No live provider calls or model spend. No Docker or live provider qualification. Release evidence is unsigned. The c0748fd local archives predate these fixes. Rebuild and verify from the selected commit before any release. Merge and publication remain pending owner authorization.

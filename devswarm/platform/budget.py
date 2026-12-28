@@ -413,6 +413,8 @@ class CloudBudgetTracker:
 
     def commit(self, res_id: str, actual_cost: float) -> None:
         """Commit actual cost from executed call and release reservation."""
+        if type(actual_cost) not in (float, int) or not math.isfinite(actual_cost) or actual_cost < 0:
+            raise CloudBudgetExceededError("Invalid reported cost. Reservation retained for reconciliation.")
         res = self.active_reservations.pop(res_id, None)
         if not res:
             return

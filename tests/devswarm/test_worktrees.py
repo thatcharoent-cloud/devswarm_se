@@ -187,3 +187,18 @@ def test_agent_discovers_unreported_paths(tmp_path):
     (tmp_path / "new folder/with space.py").write_text("# new\n")
     (tmp_path / "app.py").unlink()
     assert _changed_paths(tmp_path) == {"new folder/with space.py", "app.py"}
+
+
+def test_clean_check_preserves_tracked_metadata(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_test_git_repo(repo)
+    metadata = repo / ".DS_Store"
+    metadata.write_text("original")
+    subprocess.run(["git", "add", "-f", ".DS_Store"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "fixture"], cwd=repo, check=True, capture_output=True)
+    metadata.write_text("local edit")
+    manager = WorktreeManager(repo, "example", tmp_path / "state")
+    with pytest.raises(GitWorktreeError, match="uncommitted"):
+        manager.ensure_clean_repo()
+    assert metadata.read_text() == "local edit"

@@ -25,6 +25,7 @@ import fnmatch
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -33,9 +34,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from devswarm.platform.config_loader import resolve_config_path
+from devswarm.platform.config_loader import (
+    read_mapping,
+    resolve_config_path,
+    validated_gates,
+)
 from devswarm.platform.events import SECRET_PATTERNS, redact_secrets, truncate_output
 from devswarm.platform.sandbox import CommandResult, Sandbox
 
@@ -167,60 +170,27 @@ class GateRunner:
 
     def _load_configs(self) -> None:
         """Load gates and security policy configurations."""
-        if self.gates_config_path.exists():
-            try:
-                with open(self.gates_config_path, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f) or {}
-                gates_dict = data.get("gates", {})
-                for name, g_data in gates_dict.items():
-                    self.gates[name] = GateConfig(
-                        name=name,
-                        enabled=bool(g_data.get("enabled", True)),
-                        required=bool(g_data.get("required", True)),
-                        description=g_data.get("description", ""),
-                        command=g_data.get("command", ""),
-                        type=g_data.get("type", "command"),
-                        timeout_s=float(g_data.get("timeout_s", 30.0)),
-                    )
-            except Exception as exc:
-                logger.error("Failed to load gates config: %s", exc)
+        for name, gate in validated_gates(read_mapping(self.gates_config_path)).items():
+            self.gates[name] = GateConfig(
+                name=name,
+                enabled=gate.get("enabled", True),
+                required=gate.get("required", True),
+                description=gate.get("description", ""),
+                command=gate.get("command", ""),
+                type=gate.get("type", "command"),
+                timeout_s=float(gate.get("timeout_s", 30.0)),
+            )
+        policy = read_mapping(self.policy_config_path)
+        self.high_risk_patterns = policy.get("high_risk_paths", [])
+        if not isinstance(self.high_risk_patterns, list) or not all(
+            isinstance(pattern, str) and pattern.strip() for pattern in self.high_risk_patterns
+        ):
+            raise ValueError("policy.yaml: high_risk_paths must be a list of patterns")
 
-        # Fallback default gates if empty
-        if not self.gates:
-            self.gates = {
-                "compile": GateConfig(
-                    name="compile",
-                    enabled=True,
-                    required=True,
-                    description="Compile syntax check",
-                    command="python -m py_compile {files}",
-                    timeout_s=15.0,
-                ),
-                "test": GateConfig(
-                    name="test",
-                    enabled=True,
-                    required=True,
-                    description="Pytest unit tests",
-                    command="pytest -q",
-                    timeout_s=30.0,
-                ),
-                "security": GateConfig(
-                    name="security",
-                    enabled=True,
-                    required=True,
-                    description="Static security scanner",
-                    type="builtin_security_scan",
-                    timeout_s=15.0,
-                ),
-            }
-
-        if self.policy_config_path.exists():
-            try:
-                with open(self.policy_config_path, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f) or {}
-                self.high_risk_patterns = data.get("high_risk_paths", [])
-            except Exception:
-                pass
+    @staticmethod
+    def _path_arguments(paths: list[str]) -> str:
+        """Pass filenames as individual shell arguments, never as CLI options."""
+        return shlex.join("./" + p if p.startswith(("-", "@")) else p for p in paths)
 
     async def run_suite(
         self,
@@ -245,7 +215,11 @@ class GateRunner:
                 for p in worktree_path.rglob("*.py")
                 if not any(part in ignored_dirs or part.startswith(".") for part in p.relative_to(worktree_path).parts)
             ]
-        files_arg = " ".join(py_files) if py_files else "."
+        for name in [*files, *py_files, *(test_scope or [])]:
+            path = worktree_path / name
+            if Path(name).is_absolute() or ".." in Path(name).parts or path.resolve() != path:
+                return GateSuiteResult(passed=False, summary="Unsafe or symlinked gate path")
+        files_arg = self._path_arguments(py_files) if py_files else "."
         stacks = self._detect_project_stacks(worktree_path, files, py_files)
         stack = stacks[0]
 
@@ -622,7 +596,7 @@ class GateRunner:
             if gate_name == "test" and test_scope is not None:
                 if not test_scope:
                     return None
-                cmd = f"{default_command.replace('{files}', '').strip()} {' '.join(test_scope)}".strip()
+                cmd = f"{default_command.replace('{files}', '').strip()} {GateRunner._path_arguments(test_scope)}".strip()
             return cmd
 
         stack_commands: dict[str, dict[str, str | None]] = {

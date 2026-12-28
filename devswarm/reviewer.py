@@ -147,7 +147,7 @@ class SwarmReviewer:
             if line.startswith("diff --git "):
                 parts = line.split()
                 if len(parts) >= 4:
-                    fpath = parts[3].lstrip("b/")
+                    fpath = parts[3].removeprefix("b/")
                     if fpath not in files:
                         files.append(fpath)
         return files
@@ -179,6 +179,7 @@ class SwarmReviewer:
         multi_agent: bool = False,
         review_round: int = 1,
         research_manager: Any = None,
+        diff_files: list[str] | None = None,
     ) -> ReviewReport:
         """Perform multi-layered peer review on the integration branch diff and gate evidence."""
         active = current_active_model or self.default_model
@@ -196,7 +197,9 @@ class SwarmReviewer:
                 args={"from_model": active, "to_model": self.reviewer_model, "duration_s": swap_duration},
             )
 
-        diff = self.get_diff(base_commit, integration_branch)
+        diff = self.get_diff(base_commit, integration_branch) if integration_branch else ""
+        if diff_files is None:
+            diff_files = self._extract_diff_files(diff)
         if len(diff) > 14000:
             diff = diff[:14000] + "\n... [Diff truncated to 14,000 chars for review]"
 
@@ -213,8 +216,6 @@ class SwarmReviewer:
             model=self.reviewer_model,
             args={"round": review_round, "multi_agent": bool(multi_agent and diff.strip())},
         )
-
-        diff_files = self._extract_diff_files(diff)
 
         # Layer 1 & 2: Parallel Finders + Skeptic Verifier when multi_agent peer review is active
         verified_findings: list[ReviewFinding] = []
@@ -347,7 +348,7 @@ class SwarmReviewer:
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
             ]
-            c_classes = ["goal", "spec", "gate_logs"] + (["diffs"] if file_names else [])
+            c_classes = ["goal", "spec", "gate_logs", "diffs"]
             if self.cloud_gateway is not None:
                 resp = await self.cloud_gateway.chat(
                     provider=self.provider,

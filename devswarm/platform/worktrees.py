@@ -12,6 +12,7 @@ Security principles:
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
 import re
@@ -108,14 +109,12 @@ class WorktreeManager:
             self._run_git(["init", "-b", "main"])
             self._run_git(["commit", "--allow-empty", "-m", "Initial commit"])
 
-        # 2. Check clean working directory
-        # Discard untracked or modified transient OS metadata files (e.g. .DS_Store)
-        self._run_git(["checkout", "--", ".DS_Store"], check=False)
-
+        # Ignore only untracked transient files. A cleanliness check must not
+        # modify the user's checkout, even for tracked OS metadata.
         _, status_out, _ = self._run_git(["status", "--porcelain"])
         relevant_lines = [
             line for line in status_out.strip().splitlines()
-            if line.strip() and not any(k in line for k in (".DS_Store", "__pycache__", ".pytest_cache"))
+            if line.strip() and not (line.startswith("?? ") and self._is_transient_path(line[3:]))
         ]
         if relevant_lines:
             status_text = "\n".join(relevant_lines)
@@ -154,6 +153,8 @@ class WorktreeManager:
 
         base = base_commit or self.ensure_clean_repo(allow_dirty_on_resume=allow_dirty_on_resume)
         self._run_git(["checkout", "-b", self.integration_branch, base])
+        if not self._base_commit:
+            self._base_commit = self._run_git(["rev-parse", "HEAD"])[1]
         logger.info("Created and switched to integration branch '%s' at %s", self.integration_branch, base[:8])
         return self.integration_branch
 
@@ -187,6 +188,13 @@ class WorktreeManager:
             or rel_path.endswith(".pyc")
         )
 
+    def candidate_paths(self, candidate_sha: str) -> list[str]:
+        """Keep both sides of renames when evaluating a candidate's risk."""
+        _, paths, _ = self._run_git([
+            "diff", "--name-only", "--no-renames", "-z", self.base_commit, candidate_sha, "--",
+        ])
+        return [path for path in paths.split("\0") if path]
+
     def get_changed_files(self, task_id: str | None = None, cwd: Path | None = None) -> list[str]:
         """Return actual non-transient modified, staged, or untracked files in git worktree."""
         target_cwd = cwd or (self._task_dir(task_id) if task_id else self.repo_path)
@@ -201,11 +209,26 @@ class WorktreeManager:
         for q in queries:
             _, out, _ = self._run_git(q, cwd=target_cwd)
             for fpath in out.split("\0"):
-                if not fpath or self._is_transient_path(fpath):
+                if not fpath or (q[0] == "ls-files" and self._is_transient_path(fpath)):
                     continue
                 if fpath not in changed:
                     changed.append(fpath)
         return changed
+
+    @staticmethod
+    def matches_scope(path: str, scope: list[str]) -> bool:
+        """Use the same file, directory and glob rules for review and commit."""
+        name = path.removeprefix("./")
+        for entry in scope:
+            pattern = entry.strip().replace("\\", "/").removeprefix("./")
+            if not pattern:
+                continue
+            prefix = pattern.rstrip("/")
+            if name == prefix or name.startswith(f"{prefix}/"):
+                return True
+            if ("*" in pattern or "?" in pattern) and fnmatch.fnmatch(name, pattern):
+                return True
+        return False
 
     def enforce_write_scope(
         self,
@@ -216,8 +239,6 @@ class WorktreeManager:
         Inspect real git changes in task worktree and block commits that modify files outside write_scope.
         Returns verified list of changed file paths.
         """
-        import fnmatch
-
         changed = self.get_changed_files(task_id=task_id)
         if not write_scope and changed:
             raise GitWorktreeError("No write_scope for modified files")
@@ -227,18 +248,7 @@ class WorktreeManager:
         for fpath in changed:
             if fpath in self.frozen_tests or is_protected_path(fpath) or (self._task_dir(task_id) / fpath).is_symlink():
                 raise GitWorktreeError(f"Protected or frozen file in task changes: {fpath}")
-            norm_f = fpath.removeprefix("./")
-            allowed = False
-            for sp in norm_scope:
-                sp_clean = sp.rstrip("/")
-                if norm_f == sp_clean or norm_f.startswith(f"{sp_clean}/"):
-                    allowed = True
-                    break
-                if "*" in sp or "?" in sp:
-                    if fnmatch.fnmatch(norm_f, sp):
-                        allowed = True
-                        break
-            if not allowed:
+            if not self.matches_scope(fpath, norm_scope):
                 out_of_scope.append(fpath)
 
         if out_of_scope:

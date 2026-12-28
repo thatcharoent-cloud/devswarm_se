@@ -156,6 +156,33 @@ def test_release_provenance_staging_rollback_promotion_and_negative_gates(tmp_pa
             incident_workflow_ref="fixture", output_dir=rel_dir,
         )
 
+    for filename, flag in [
+        ("provenance.json", "passed"),
+        ("staging_record.json", "smoke_passed"),
+        ("rollback_drill.json", "rollback_passed"),
+        ("rollback_drill.json", "rto_met"),
+    ]:
+        evidence = rel_dir / filename
+        original_record = evidence.read_bytes()
+        record = json.loads(original_record)
+        record.get("security_scan", record)[flag] = "false"
+        evidence.write_text(json.dumps(record))
+        with pytest.raises(ReleaseGateError):
+            repeat_promotion()
+        evidence.write_bytes(original_record)
+
+    for filename, field, value in [
+        ("staging_record.json", "checks", []),
+        ("rollback_drill.json", "checks", [{"passed": True}]),
+        ("rollback_drill.json", "rollback_duration_s", 99999),
+    ]:
+        evidence = rel_dir / filename
+        original_record = evidence.read_bytes()
+        evidence.write_text(json.dumps({**json.loads(original_record), field: value}))
+        with pytest.raises(ReleaseGateError):
+            repeat_promotion()
+        evidence.write_bytes(original_record)
+
     sbom = Path(prov["sbom_path"])
     original = sbom.read_bytes()
     sbom.write_text("{}")

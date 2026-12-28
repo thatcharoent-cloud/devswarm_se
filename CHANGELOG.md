@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-No additional product changes recorded.
+- Review uses the checked Git commit and both sides of renames. Automatic fixes must stay within the original task scopes.
+- Reject malformed gate settings, unsafe file arguments, invalid cost reports and incomplete release checks. The dashboard blocks approval when it cannot verify current readiness.
 
 ## [0.3.0rc1](docs/RELEASE_NOTES.md) — local candidate
 
