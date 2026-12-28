@@ -1,5 +1,5 @@
 """
-devswarm.platform.readiness — Exact-revision readiness evaluation and signed approval records.
+devswarm.platform.readiness — Exact-revision readiness evaluation and local approval records.
 
 Implements explicit run readiness states:
   - pending: Run initialized or tasks still in flight.
@@ -173,12 +173,16 @@ def check_approval_marker(
     if "artifact_hashes" not in data or not isinstance(data.get("artifact_hashes"), dict):
         return False, "Approval marker lacks artifact hashes and must be renewed.", data
 
+    if not expected_hashes or not data.get("actor") or data.get("actor") == "auto-approve-policy":
+        return False, "Explicit human approval with reviewed artifacts required.", data
+    if data.get("policy_version") != compute_policy_version():
+        return False, "Approval policy changed. Renew approval.", data
     recorded_hashes = data["artifact_hashes"]
     if recorded_hashes != expected_hashes:
         return False, "Approved specification/design changed since approval; renewal required.", data
 
     recorded_base = str(data.get("base_sha", "") or "")
-    if expected_base_sha and recorded_base and recorded_base != expected_base_sha:
+    if expected_base_sha and recorded_base != expected_base_sha:
         return False, f"Base SHA changed since approval ({recorded_base[:8]} -> {expected_base_sha[:8]}).", data
 
     return True, "", data
@@ -254,12 +258,12 @@ class ReadinessRecord:
             default_branch=str(data.get("default_branch", "main")),
             integration_branch=str(data.get("integration_branch", "")),
             artifact_hashes=dict(data.get("artifact_hashes") or {}),
-            gates_passed=bool(data.get("gates_passed", False)),
+            gates_passed=data.get("gates_passed") is True,
             gate_summary=str(data.get("gate_summary", "")),
             high_risk_files=list(data.get("high_risk_files") or []),
             review_verdict=str(data.get("review_verdict", "")),
             reviewer_confidence=float(data.get("reviewer_confidence", 0.0)),
-            traceability_ready=bool(data.get("traceability_ready", True)),
+            traceability_ready=data.get("traceability_ready") is True,
             acceptance_summary=dict(data.get("acceptance_summary") or {}),
             unresolved_issues=list(data.get("unresolved_issues") or []),
             waived_acs=list(data.get("waived_acs") or []),
@@ -335,18 +339,14 @@ def evaluate_run_readiness(
         blockers.append(f"Run rejected: {reason}")
 
     # 2. Task states
+    if not tasks:
+        blockers.append("Task evidence is missing, empty or unreadable.")
     in_flight = [t["id"] for t in tasks if t["state"] in ("pending", "ready", "running", "gates", "review")]
-    failed_or_blocked = [t["id"] for t in tasks if t["state"] in ("failed", "blocked")]
-    needs_human_tasks = [t["id"] for t in tasks if t["state"] == "needs_human"]
+    failed_or_blocked = [t["id"] for t in tasks if t["state"] not in ("done", "pending", "ready", "running", "gates", "review")]
     if failed_or_blocked:
         blockers.append(f"Incomplete/failed tasks: {', '.join(failed_or_blocked)}")
     if in_flight:
         blockers.append(f"Tasks still in progress: {', '.join(in_flight)}")
-    if needs_human_tasks:
-        human_review_needed = True
-        if risk_decision != "accepted":
-            blockers.append(f"Tasks awaiting human risk acceptance: {', '.join(needs_human_tasks)}")
-
     # 3. Git candidate & base revision integrity
     live_candidate_sha = resolve_git_sha(repo_dir, integration_branch) if integration_branch else ""
     live_base_sha = resolve_git_sha(repo_dir, default_branch)
@@ -359,6 +359,8 @@ def evaluate_run_readiness(
     elif not live_candidate_sha:
         blockers.append(f"Integration branch '{integration_branch}' no longer resolves in repository.")
 
+    if not live_base_sha:
+        blockers.append("Target branch no longer resolves.")
     if not base_sha:
         blockers.append("Missing base revision SHA for verification.")
     elif live_base_sha and live_base_sha != base_sha:
@@ -412,6 +414,11 @@ def evaluate_run_readiness(
     elif verdict_norm != "APPROVE":
         blockers.append(f"Reviewer has not approved candidate (verdict: '{verdict_norm or 'NONE'}').")
 
+    if waivers or risk_tier == "high":
+        human_review_needed = True
+        if risk_decision != "accepted":
+            blockers.append("Explicit human risk acceptance required for waivers or high-risk tasks.")
+
     if hr_files:
         human_review_needed = True
         if risk_decision != "accepted":
@@ -426,8 +433,8 @@ def evaluate_run_readiness(
     hard_blockers = [
         b for b in blockers
         if not b.startswith("Reviewer verdict is NEEDS_HUMAN")
+        and not b.startswith("Explicit human risk acceptance")
         and not b.startswith("High-risk files modified")
-        and not b.startswith("Tasks awaiting human risk acceptance")
     ]
     if in_flight and not hard_blockers and not failed_or_blocked:
         state = "pending"

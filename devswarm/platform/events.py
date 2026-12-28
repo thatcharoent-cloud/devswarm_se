@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -40,6 +41,9 @@ def redact_secrets(data: Any) -> Any:
     """Recursively redact secrets from strings, dicts, or lists."""
     if isinstance(data, str):
         redacted = data
+        for name, value in os.environ.items():
+            if len(value) >= 8 and name.upper().endswith(("_API_KEY", "_SECRET", "_TOKEN", "_PRIVATE_KEY", "_PASSWORD")):
+                redacted = redacted.replace(value, "[REDACTED_SECRET]")
         for pattern in SECRET_PATTERNS:
             if pattern.groups >= 2:
                 # Keeping group 1 label while redacting the secret value

@@ -81,8 +81,8 @@ def test_pr_generator_produces_valid_markdown(tmp_path: Path) -> None:
     assert "$0.000000" in content
 
     # Approval instructions
-    assert f"python main.py approve --run-id {run_id}" in content
-    assert f"python main.py reject --run-id {run_id}" in content
+    assert f"devswarm approve {run_id}" in content
+    assert f"devswarm reject {run_id}" in content
 
 
 def test_pr_generator_high_risk_alert(tmp_path: Path) -> None:

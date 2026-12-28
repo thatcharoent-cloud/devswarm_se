@@ -2,6 +2,8 @@
 
 DevSwarm takes a feature request from a brief to a tested code change. For a full-stack feature, that means a usable interface, correct backend behavior, and a working flow through the browser, API, and data store. The software quality milestone ends with evidence that a person can review against the candidate revision.
 
+The default roles are backend, frontend and tester. The full workflow below requires additional roles. Mock inference and sandbox results are simulations.
+
 This design uses the roles and Python coordinator already in DevSwarm. It proposes a stricter verification workflow for generated software. The required browser checks and rules for missing acceptance evidence below describe the target design.
 
 ## How work moves through the swarm
@@ -67,7 +69,7 @@ Include a documentation check when a feature changes how people install, configu
 | Model access | Apply outbound policy and budgets while routing model calls. | [Provider registry](../devswarm/providers/registry.py) and [cloud gateway](../devswarm/platform/outbound_filter.py). |
 | Verification | Run the configured checks, collect results, and record the evidence that supports readiness. | [Quality gates](../devswarm/gates.py), [traceability](../devswarm/traceability.py), and [readiness record](../devswarm/platform/readiness.py). |
 
-For a web feature, verification runs the candidate's actual app with isolated test data. The test engineer checks the normal user flow and a relevant failure path in a browser, and records visual and keyboard review evidence. API and storage tests check the outcomes behind the interface. Record the candidate commit, each required criterion, the exact test ID or review result, and the outcome. A missing, skipped, ambiguous, or failed required check leaves the candidate unverified.
+The full-stack pilot remains unverified. For a web feature, the target verification workflow runs the candidate's actual app with isolated test data. The test engineer checks the normal user flow and a relevant failure path in a browser, and records visual and keyboard review evidence. API and storage tests check the outcomes behind the interface. Record the candidate commit, each required criterion, the exact test ID or review result, and the outcome. A missing, skipped, ambiguous, or failed required check leaves the candidate unverified.
 
 Run the checks again and audit the updated diff after each fix. If the repair budget runs out or a product decision is needed, pause with the failing criteria and the evidence so a person can decide how to proceed. Use `PR.md` and `READINESS.json` to surface the candidate and stage results. Track pilot quality as the number of attempted features that meet every required criterion divided by all attempted features.
 

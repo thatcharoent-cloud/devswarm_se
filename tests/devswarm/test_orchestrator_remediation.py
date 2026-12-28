@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from devswarm.dev_orchestrator import DevOrchestrator
 from devswarm.gates import GateSuiteResult
 from devswarm.platform.manifest import build_manifest
@@ -15,8 +17,9 @@ from devswarm.reviewer import ReviewFinding, ReviewReport
 from tests.devswarm.test_milestone3_readiness import _init_git_repo
 
 
+@pytest.mark.parametrize("target", ["app.py", "outside.py", "app.py/../outside.py", "*"])
 def test_remediation_subtasks_from_auto_replan_drain_before_finalize(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, target
 ) -> None:
     repo = tmp_path / "repo"
     base_sha = _init_git_repo(repo)
@@ -93,7 +96,7 @@ def test_remediation_subtasks_from_auto_replan_drain_before_finalize(
                     ReviewFinding(
                         severity="important",
                         category="correctness",
-                        file="app.py",
+                        file=target,
                         line=1,
                         title="Bug",
                         description="Fix return value",
@@ -118,6 +121,11 @@ def test_remediation_subtasks_from_auto_replan_drain_before_finalize(
 
     exit_code = asyncio.run(orch._run_execution_loop())
 
+    if target != "app.py":
+        assert exit_code == 1
+        assert not executed_ids
+        assert review_calls["count"] == 1
+        return
     assert exit_code == 0
     assert executed_ids == ["review_fix_1", "review_fix_1_part1"]
     assert review_calls["count"] == 2

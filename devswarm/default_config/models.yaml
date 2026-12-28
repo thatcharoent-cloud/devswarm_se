@@ -1,9 +1,10 @@
-# config/models.yaml
-# Hardware tiers: 16gb and 32gb unified memory
+# Legacy hardware profiles retained for compatibility only. No local inference adapter.
+# Configure active models in providers.yaml, roles.yaml and the environment.
+tiers: 16gb and 32gb unified memory
 # Candidates must be verified by `doctor`; never auto-pulled.
 tiers:
   16gb:
-    default_num_ctx: 16384     # stretch to 24576 only if doctor shows no swap and 100% GPU
+    default_num_ctx: 16384
     candidates:
       - tag: "qwen2.5-coder:7b"
         status: "primary"
@@ -56,7 +57,7 @@ defaults:
   thinking: off           # slower and uses more context; allowed for orchestrator planning only
   keep_alive: "-1"        # keep model loaded indefinitely between calls
 
-# Active tier (can be overridden in .env via SWARM_TIER or detected from sysctl hw.memsize)
+# Historical tier
 tier: "16gb"
 
 roles:

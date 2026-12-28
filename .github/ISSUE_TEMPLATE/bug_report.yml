@@ -1,0 +1,45 @@
+name: Bug report
+description: Reproduce an ordinary defect with a small public fixture
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, follow SECURITY.md privately. Never attach secrets, private code,
+        personal data, raw logs, credentials or .swarm files. Use synthetic data.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit SHA
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and Python version
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Execution mode
+      options: ["Mock or offline", "Cloud", "Installation or unknown"]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Redacted reproduction steps
+      description: Use a disposable fixture and remove identifying paths.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification attempted
+      description: Summarize checks and results without uploading logs.

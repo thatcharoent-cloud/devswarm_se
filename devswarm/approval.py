@@ -2,10 +2,10 @@
 devswarm.approval — Human approval and merge workflow manager.
 
 Implements the Human Product Owner control boundary:
-  - `python main.py approve --run-id <run_id>`:
+  - `devswarm approve <run_id>`:
     Validates objective gates, merges the integration branch into the default branch (main),
     updates run manifest and event log, and cleans up task worktrees.
-  - `python main.py reject --run-id <run_id> --reason "<reason>"`:
+  - `devswarm reject <run_id> --reason "<reason>"`:
     Records human rejection with feedback, preserves the integration branch for inspection,
     and logs the audit event.
 """
@@ -92,7 +92,10 @@ class ApprovalManager:
                 "Complete verification and quality gates before approval."
             )
 
-        effective_risk = risk_decision or (recorded.risk_decision if recorded.risk_decision == "accepted" else "")
+        if (recorded.run_id != target_id or recorded.integration_branch != f"swarm/{target_id}"
+                or not recorded.policy_version):
+            raise ApprovalError("Missing or inconsistent verification identity")
+        effective_risk = risk_decision
         return evaluate_run_readiness(
             run_id=target_id,
             run_dir=run_dir,
@@ -175,10 +178,11 @@ class ApprovalManager:
 
         # 2. Checkout default branch and ensure clean (ignoring transient cache/OS files)
         status_check = git_cmd(["status", "--porcelain"])
+        if status_check.returncode != 0:
+            raise ApprovalError("Unable to verify target worktree status.")
         if status_check.stdout.strip():
             lines = [ln for ln in status_check.stdout.splitlines() if ln.strip()]
             non_transient: list[str] = []
-            transient_paths: list[str] = []
             for ln in lines:
                 code = ln[:2]
                 rel = ln[3:].strip()
@@ -192,14 +196,8 @@ class ApprovalManager:
                         or rel.endswith(".DS_Store")
                     )
                 )
-                if is_transient:
-                    transient_paths.append(rel)
-                else:
+                if not is_transient:
                     non_transient.append(ln)
-
-            if transient_paths:
-                for tp in transient_paths:
-                    git_cmd(["clean", "-fd", "--", tp])
 
             if non_transient:
                 if not force:
@@ -207,13 +205,13 @@ class ApprovalManager:
                     raise ApprovalError(
                         f"Target repository '{repo_dir}' has uncommitted changes:\n"
                         f"{changes}\n\n"
-                        f"👉 To proceed:\n"
-                        f"   1. Stash or commit in target repo: cd {repo_dir} && git stash\n"
-                        f"   2. OR re-run with --force to auto-stash and merge:\n"
-                        f"      python main.py approve --run-id {target_id} --force"
+                        "Review and preserve local work before retrying approval.\n"
+                        f"Then run devswarm approve {target_id} from the launcher directory."
                     )
                 logger.warning("Forcing approval: auto-stashing uncommitted changes in %s", repo_dir)
-                git_cmd(["stash", "save", "-u", f"devswarm-pre-approval-{target_id}"])
+                stash = git_cmd(["stash", "save", "-u", f"devswarm-pre-approval-{target_id}"])
+                if stash.returncode != 0:
+                    raise ApprovalError("Unable to stash local changes. Approval stopped before checkout.")
 
         checkout_res = git_cmd(["checkout", default_branch])
         if checkout_res.returncode != 0:
@@ -221,7 +219,10 @@ class ApprovalManager:
 
         # 3. Merge integration branch into default branch with merge commit
         merge_msg = f"Merge swarm pull request [{target_id}]: {goal}"
-        merge_res = git_cmd(["merge", "--no-ff", integration_branch, "-m", merge_msg])
+        if (resolve_git_sha(repo_dir, "HEAD") != readiness.base_sha
+                or resolve_git_sha(repo_dir, integration_branch) != readiness.candidate_sha):
+            raise ApprovalError("Branch moved during approval. Re-verify the candidate.")
+        merge_res = git_cmd(["merge", "--no-ff", readiness.candidate_sha, "-m", merge_msg])
         if merge_res.returncode != 0:
             # Abort merge on conflict
             git_cmd(["merge", "--abort"])

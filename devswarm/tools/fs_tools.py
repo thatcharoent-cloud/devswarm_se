@@ -26,7 +26,7 @@ DEFAULT_MAX_OUTPUT_CHARS = 6000
 PROTECTED_GLOBS = [
     ".git", ".git/**", ".swarm", ".swarm/**",
     ".env", ".env.*", "*.pem", "*.key", "*id_rsa*",
-    "config/models.yaml", "config/roles.yaml", "config/gates.yaml", "config/policy.yaml",
+    "config/providers.yaml", "config/models.yaml", "config/roles.yaml", "config/gates.yaml", "config/policy.yaml",
 ]
 
 
@@ -37,6 +37,9 @@ class SecurityPathError(PermissionError):
 def is_protected_path(rel_path: str) -> bool:
     """Check if relative path matches any protected path glob."""
     norm = rel_path.strip("/\\")
+    if any(part.casefold() in {".git", ".swarm"} or part.casefold().startswith(".env")
+           for part in Path(norm).parts):
+        return True
     for pattern in PROTECTED_GLOBS:
         if fnmatch.fnmatch(norm, pattern) or fnmatch.fnmatch(Path(norm).name, pattern):
             return True

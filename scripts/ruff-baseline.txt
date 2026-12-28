@@ -1,0 +1,402 @@
+devswarm/agents/__init__.py I001 Import block is un-sorted or un-formatted
+devswarm/agents/__init__.py RUF022 `__all__` is not sorted
+devswarm/agents/architect_schema.py F401 `re` imported but unused
+devswarm/agents/architect_schema.py F401 `typing.Any` imported but unused
+devswarm/agents/architect_schema.py F541 f-string without any placeholders
+devswarm/agents/architect_schema.py I001 Import block is un-sorted or un-formatted
+devswarm/agents/architect_schema.py PERF402 Use `list` or `list.copy` to create a copy of a list
+devswarm/agents/loop.py F401 `devswarm.agents.parser.ParsedToolCall` imported but unused
+devswarm/agents/loop.py F401 `devswarm.platform.guards.KillSwitchTriggeredError` imported but unused
+devswarm/agents/loop.py F401 `devswarm.providers.base.ToolDefinition` imported but unused
+devswarm/agents/parser.py BLE001 Do not catch blind exception: `Exception`
+devswarm/agents/parser.py BLE001 Do not catch blind exception: `Exception`
+devswarm/agents/parser.py BLE001 Do not catch blind exception: `Exception`
+devswarm/agents/parser.py BLE001 Do not catch blind exception: `Exception`
+devswarm/agents/parser.py BLE001 Do not catch blind exception: `Exception`
+devswarm/agents/parser.py BLE001 Do not catch blind exception: `Exception`
+devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/agents/parser.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/agents/plan_schema.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/agents/plan_schema.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/agents/plan_schema.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/agents/pm_schema.py F541 f-string without any placeholders
+devswarm/agents/pm_schema.py I001 Import block is un-sorted or un-formatted
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
+devswarm/agents/prompts.py F401 `typing.Any` imported but unused
+devswarm/agents/prompts.py I001 Import block is un-sorted or un-formatted
+devswarm/agents/qa_schema.py PIE810 Call `startswith` once with a `tuple`
+devswarm/agents/roles.py I001 Import block is un-sorted or un-formatted
+devswarm/approval.py FURB177 Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
+devswarm/approval.py FURB177 Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
+devswarm/approval.py PIE810 Call `endswith` once with a `tuple`
+devswarm/approval.py UP017 Use `datetime.UTC` alias
+devswarm/approval.py UP017 Use `datetime.UTC` alias
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
+devswarm/dev_orchestrator.py C401 Unnecessary generator (rewrite as a set comprehension)
+devswarm/dev_orchestrator.py F401 `dataclasses.dataclass` imported but unused
+devswarm/dev_orchestrator.py F401 `dataclasses.field` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.agents.plan_schema.TaskPlanItem` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.events.SwarmEvent` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.CriticalMemoryPressureError` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.LoopDetector` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.ThroughputCollapsedError` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.check_memory_pressure_critical` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.manifest.RunManifest` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.platform.sandbox.MockSandbox` imported but unused
+devswarm/dev_orchestrator.py F401 `devswarm.reviewer.ReviewReport` imported but unused
+devswarm/dev_orchestrator.py F401 `time` imported but unused
+devswarm/dev_orchestrator.py F541 f-string without any placeholders
+devswarm/dev_orchestrator.py F541 f-string without any placeholders
+devswarm/dev_orchestrator.py F541 f-string without any placeholders
+devswarm/dev_orchestrator.py F541 f-string without any placeholders
+devswarm/dev_orchestrator.py FURB177 Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
+devswarm/dev_orchestrator.py I001 Import block is un-sorted or un-formatted
+devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable default; expected `str` or `None`
+devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable default; expected `str` or `None`
+devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable default; expected `str` or `None`
+devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable default; expected `str` or `None`
+devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable default; expected `str` or `None`
+devswarm/dev_orchestrator.py PLW1510 `subprocess.run` without explicit `check` argument
+devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/dev_orchestrator.py TRY401 Redundant exception object included in `logging.exception` call
+devswarm/dev_orchestrator.py UP017 Use `datetime.UTC` alias
+devswarm/dev_orchestrator.py UP035 Import from `collections.abc` instead: `Callable`
+devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
+devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
+devswarm/gates.py BLE001 Do not catch blind exception: `Exception`
+devswarm/gates.py C414 Unnecessary `list()` call within `sorted()`
+devswarm/gates.py F401 `devswarm.platform.events.truncate_output` imported but unused
+devswarm/gates.py F401 `devswarm.platform.sandbox.CommandResult` imported but unused
+devswarm/gates.py F401 `typing.Any` imported but unused
+devswarm/gates.py PLW1510 `subprocess.run` without explicit `check` argument
+devswarm/gates.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/llm/mock_llm.py F401 `dataclasses.field` imported but unused
+devswarm/llm/mock_llm.py F401 `devswarm.llm.types.LLMAPIError` imported but unused
+devswarm/llm/mock_llm.py F401 `devswarm.llm.types.LLMConnectionError` imported but unused
+devswarm/llm/mock_llm.py F401 `devswarm.llm.types.LLMError` imported but unused
+devswarm/llm/mock_llm.py F401 `devswarm.llm.types.LLMStallError` imported but unused
+devswarm/llm/mock_llm.py I001 Import block is un-sorted or un-formatted
+devswarm/llm/mock_llm.py UP035 Import from `collections.abc` instead: `Callable`
+devswarm/pipeline.py BLE001 Do not catch blind exception: `Exception`
+devswarm/pipeline.py BLE001 Do not catch blind exception: `Exception`
+devswarm/pipeline.py BLE001 Do not catch blind exception: `Exception`
+devswarm/pipeline.py BLE001 Do not catch blind exception: `Exception`
+devswarm/pipeline.py BLE001 Do not catch blind exception: `Exception`
+devswarm/pipeline.py BLE001 Do not catch blind exception: `Exception`
+devswarm/pipeline.py F401 `dataclasses.dataclass` imported but unused
+devswarm/pipeline.py F401 `dataclasses.field` imported but unused
+devswarm/pipeline.py F401 `devswarm.agents.qa_schema.QAVacuousTestsError` imported but unused
+devswarm/pipeline.py F541 f-string without any placeholders
+devswarm/pipeline.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/pipeline.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/pipeline.py UP017 Use `datetime.UTC` alias
+devswarm/pipeline.py UP017 Use `datetime.UTC` alias
+devswarm/platform/artifacts.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/artifacts.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/artifacts.py UP017 Use `datetime.UTC` alias
+devswarm/platform/budget.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/budget.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/budget.py I001 Import block is un-sorted or un-formatted
+devswarm/platform/events.py F401 `time` imported but unused
+devswarm/platform/events.py UP017 Use `datetime.UTC` alias
+devswarm/platform/guards.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/guards.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/guards.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/guards.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/guards.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/guards.py F401 `dataclasses.dataclass` imported but unused
+devswarm/platform/guards.py F401 `dataclasses.field` imported but unused
+devswarm/platform/guards.py F401 `devswarm.platform.budget.BudgetExceededError` imported but unused
+devswarm/platform/guards.py F401 `devswarm.platform.budget.SwarmBudget` imported but unused
+devswarm/platform/guards.py F401 `signal` imported but unused
+devswarm/platform/guards.py F401 `time` imported but unused
+devswarm/platform/guards.py I001 Import block is un-sorted or un-formatted
+devswarm/platform/guards.py PYI034 `__enter__` methods in classes like `CaffeinateContext` usually return `self` at runtime
+devswarm/platform/guards.py PYI036 The first argument in `__exit__` should be annotated with `object` or `type[BaseException] | None`
+devswarm/platform/guards.py PYI036 The second argument in `__exit__` should be annotated with `object` or `BaseException | None`
+devswarm/platform/guards.py PYI036 The third argument in `__exit__` should be annotated with `object` or `types.TracebackType | None`
+devswarm/platform/guards.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/guards.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/guards.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/guards.py UP037 Remove quotes from type annotation
+devswarm/platform/manifest.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/manifest.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/manifest.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/manifest.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/manifest.py F401 `os` imported but unused
+devswarm/platform/manifest.py PLW1510 `subprocess.run` without explicit `check` argument
+devswarm/platform/manifest.py PLW1510 `subprocess.run` without explicit `check` argument
+devswarm/platform/manifest.py PLW1510 `subprocess.run` without explicit `check` argument
+devswarm/platform/manifest.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/manifest.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/manifest.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/manifest.py UP017 Use `datetime.UTC` alias
+devswarm/platform/memory.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/memory.py F401 `devswarm.platform.events.truncate_payload` imported but unused
+devswarm/platform/memory.py F401 `time` imported but unused
+devswarm/platform/memory.py S112 `try`-`except`-`continue` detected, consider logging the exception
+devswarm/platform/memory.py UP017 Use `datetime.UTC` alias
+devswarm/platform/outbound_filter.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/outbound_filter.py UP017 Use `datetime.UTC` alias
+devswarm/platform/outbound_filter.py UP017 Use `datetime.UTC` alias
+devswarm/platform/outbound_filter.py UP035 Import from `collections.abc` instead: `Callable`
+devswarm/platform/readiness.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/readiness.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/readiness.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/readiness.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/readiness.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/platform/readiness.py UP017 Use `datetime.UTC` alias
+devswarm/platform/readiness.py UP017 Use `datetime.UTC` alias
+devswarm/platform/readiness.py UP017 Use `datetime.UTC` alias
+devswarm/platform/release.py UP017 Use `datetime.UTC` alias
+devswarm/platform/release.py UP017 Use `datetime.UTC` alias
+devswarm/platform/release.py UP017 Use `datetime.UTC` alias
+devswarm/platform/release.py UP017 Use `datetime.UTC` alias
+devswarm/platform/release.py UP017 Use `datetime.UTC` alias
+devswarm/platform/sandbox.py BLE001 Do not catch blind exception: `Exception`
+devswarm/platform/sandbox.py F401 `dataclasses.field` imported but unused
+devswarm/platform/sandbox.py F401 `typing.Callable` imported but unused
+devswarm/platform/sandbox.py UP035 Import from `collections.abc` instead: `Callable`
+devswarm/platform/taskqueue.py SIM118 Use `key in dict` instead of `key in dict.keys()`
+devswarm/platform/taskqueue.py SIM118 Use `key in dict` instead of `key in dict.keys()`
+devswarm/platform/taskqueue.py SIM118 Use `key in dict` instead of `key in dict.keys()`
+devswarm/platform/worktrees.py F401 `typing.Any` imported but unused
+devswarm/pr.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/anthropic_adapter.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/anthropic_adapter.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/base.py F401 `typing.Optional` imported but unused
+devswarm/providers/base.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/providers/base.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/providers/base.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/providers/base.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/providers/base.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/providers/doctor.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/doctor.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/doctor.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/mock_provider.py F401 `dataclasses.field` imported but unused
+devswarm/providers/mock_provider.py F401 `time` imported but unused
+devswarm/providers/mock_provider.py UP035 Import from `collections.abc` instead: `Callable`
+devswarm/providers/openai_adapter.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/openai_adapter.py BLE001 Do not catch blind exception: `Exception`
+devswarm/providers/openai_adapter.py BLE001 Do not catch blind exception: `Exception`
+devswarm/research/__init__.py RUF022 `__all__` is not sorted
+devswarm/research/docs_index.py UP017 Use `datetime.UTC` alias
+devswarm/research/search_backend.py F401 `typing.Any` imported but unused
+devswarm/research/tools.py F401 `devswarm.research.search_backend.SearchResult` imported but unused
+devswarm/research/tools.py F401 `typing.Any` imported but unused
+devswarm/research/tools.py UP017 Use `datetime.UTC` alias
+devswarm/research/verifier.py F401 `typing.Any` imported but unused
+devswarm/research/web_fetcher.py BLE001 Do not catch blind exception: `Exception`
+devswarm/research/web_fetcher.py F401 `typing.Any` imported but unused
+devswarm/research/web_fetcher.py I001 Import block is un-sorted or un-formatted
+devswarm/research/web_fetcher.py RUF012 Mutable default value for class attribute
+devswarm/research/web_fetcher.py UP017 Use `datetime.UTC` alias
+devswarm/reviewer.py BLE001 Do not catch blind exception: `Exception`
+devswarm/reviewer.py BLE001 Do not catch blind exception: `Exception`
+devswarm/reviewer.py BLE001 Do not catch blind exception: `Exception`
+devswarm/reviewer.py BLE001 Do not catch blind exception: `Exception`
+devswarm/reviewer.py BLE001 Do not catch blind exception: `Exception`
+devswarm/reviewer.py BLE001 Do not catch blind exception: `Exception`
+devswarm/reviewer.py F401 `json` imported but unused
+devswarm/reviewer.py I001 Import block is un-sorted or un-formatted
+devswarm/reviewer.py ISC004 Unparenthesized implicit string concatenation in collection
+devswarm/reviewer.py ISC004 Unparenthesized implicit string concatenation in collection
+devswarm/reviewer.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/scheduler.py BLE001 Do not catch blind exception: `Exception`
+devswarm/scheduler.py F401 `dataclasses.field` imported but unused
+devswarm/scheduler.py UP035 Import from `collections.abc` instead: `Callable`, `Coroutine`
+devswarm/self_healing.py F401 `dataclasses.field` imported but unused
+devswarm/self_healing.py F401 `pathlib.Path` imported but unused
+devswarm/self_healing.py UP017 Use `datetime.UTC` alias
+devswarm/tools/__init__.py I001 Import block is un-sorted or un-formatted
+devswarm/tools/__init__.py RUF022 `__all__` is not sorted
+devswarm/tools/command_tool.py F401 `devswarm.platform.sandbox.CommandResult` imported but unused
+devswarm/tools/command_tool.py F401 `typing.Any` imported but unused
+devswarm/tools/command_tool.py I001 Import block is un-sorted or un-formatted
+devswarm/tools/fs_tools.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/fs_tools.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/fs_tools.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/fs_tools.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/fs_tools.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/fs_tools.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/fs_tools.py F401 `os` imported but unused
+devswarm/tools/fs_tools.py F401 `typing.Any` imported but unused
+devswarm/tools/fs_tools.py PIE810 Call `startswith` once with a `tuple`
+devswarm/tools/fs_tools.py PIE810 Call `startswith` once with a `tuple`
+devswarm/tools/fs_tools.py S112 `try`-`except`-`continue` detected, consider logging the exception
+devswarm/tools/fs_tools.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/tools/registry.py F401 `dataclasses.field` imported but unused
+devswarm/tools/registry.py F401 `json` imported but unused
+devswarm/tools/registry.py F401 `typing.Coroutine` imported but unused
+devswarm/tools/registry.py TRY401 Redundant exception object included in `logging.exception` call
+devswarm/tools/registry.py UP035 Import from `collections.abc` instead: `Callable`, `Coroutine`
+devswarm/tools/repo_map.py BLE001 Do not catch blind exception: `Exception`
+devswarm/tools/repo_map.py F401 `typing.Any` imported but unused
+devswarm/tools/repo_map.py S110 `try`-`except`-`pass` detected, consider logging the exception
+devswarm/traceability.py SIM102 Use a single `if` statement instead of nested `if` statements
+devswarm/traceability.py SIM114 Combine `if` branches using logical `or` operator
+main.py ASYNC221 Async functions should not run processes with blocking methods
+main.py BLE001 Do not catch blind exception: `Exception`
+main.py BLE001 Do not catch blind exception: `Exception`
+main.py BLE001 Do not catch blind exception: `Exception`
+main.py BLE001 Do not catch blind exception: `Exception`
+main.py EXE001 Shebang is present but file is not executable
+main.py S110 `try`-`except`-`pass` detected, consider logging the exception
+tests/devswarm/test_agent_loop.py F401 `devswarm.agents.loop.TaskExecutionResult` imported but unused
+tests/devswarm/test_agent_loop.py F841 Local variable `res` is assigned to but never used
+tests/devswarm/test_agent_loop.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_agent_loop.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_agent_loop.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_agent_loop.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_approval.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_approval.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_approval.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_approval.py RUF059 Unpacked variable `r1` is never used
+tests/devswarm/test_budget.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_cloud_budget.py F401 `os` imported but unused
+tests/devswarm/test_cloud_budget.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_cloud_budget.py RUF059 Unpacked variable `classes` is never used
+tests/devswarm/test_cloud_budget.py RUF059 Unpacked variable `max_tokens` is never used
+tests/devswarm/test_cloud_budget.py RUF059 Unpacked variable `thinking` is never used
+tests/devswarm/test_context.py F401 `devswarm.agents.context.CHARS_PER_TOKEN` imported but unused
+tests/devswarm/test_context.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_dev_orchestrator.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_dev_orchestrator.py F401 `devswarm.dev_orchestrator.InvalidPlanError` imported but unused
+tests/devswarm/test_dev_orchestrator.py F401 `devswarm.platform.taskqueue.TaskState` imported but unused
+tests/devswarm/test_dev_orchestrator.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_docs_and_qa_coverage.py F401 `devswarm.agents.qa_schema.QARedCheckError` imported but unused
+tests/devswarm/test_docs_and_qa_coverage.py F401 `pytest` imported but unused
+tests/devswarm/test_docs_and_qa_coverage.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_e2e_scenarios.py F401 `devswarm.platform.guards.KillSwitch` imported but unused
+tests/devswarm/test_e2e_scenarios.py F401 `devswarm.platform.taskqueue.TaskState` imported but unused
+tests/devswarm/test_e2e_scenarios.py F401 `devswarm.providers.base.ProviderResponse` imported but unused
+tests/devswarm/test_e2e_scenarios.py F401 `devswarm.providers.base.TokenUsage` imported but unused
+tests/devswarm/test_e2e_scenarios.py F841 Local variable `design` is assigned to but never used
+tests/devswarm/test_e2e_scenarios.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_e2e_scenarios.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_e2e_scenarios.py RUF059 Unpacked variable `unres` is never used
+tests/devswarm/test_events.py F401 `json` imported but unused
+tests/devswarm/test_events.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_events.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_gates.py F401 `devswarm.gates.GateResult` imported but unused
+tests/devswarm/test_gates.py F401 `devswarm.gates.GateSuiteResult` imported but unused
+tests/devswarm/test_gates.py F401 `devswarm.platform.sandbox.CommandResult` imported but unused
+tests/devswarm/test_gates.py F401 `devswarm.platform.taskqueue.TaskState` imported but unused
+tests/devswarm/test_gates.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_gates.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_gates.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_guards.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_manifest_memory.py F401 `devswarm.platform.manifest.RunManifest` imported but unused
+tests/devswarm/test_manifest_memory.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_manifest_memory.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_milestone2_readiness.py F401 `os` imported but unused
+tests/devswarm/test_milestone2_readiness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_milestone3_readiness.py F401 `devswarm.llm.mock_llm.MockLLM` imported but unused
+tests/devswarm/test_milestone3_readiness.py F401 `json` imported but unused
+tests/devswarm/test_milestone3_readiness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_mock_llm.py F401 `json` imported but unused
+tests/devswarm/test_mock_llm.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_outbound_filter.py F401 `json` imported but unused
+tests/devswarm/test_outbound_filter.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_outbound_filter.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_parser.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_pipeline_gates.py F401 `devswarm.agents.architect_schema.ADRRecord` imported but unused
+tests/devswarm/test_pipeline_gates.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_pipeline_gates.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_plan_schema.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_pr.py F401 `pytest` imported but unused
+tests/devswarm/test_pr.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_providers.py F401 `devswarm.llm.mock_llm.MockLLM` imported but unused
+tests/devswarm/test_providers.py F401 `devswarm.providers.base.ProviderConnectionError` imported but unused
+tests/devswarm/test_providers.py F401 `devswarm.providers.base.ProviderContextLengthError` imported but unused
+tests/devswarm/test_providers.py F401 `devswarm.providers.base.ProviderError` imported but unused
+tests/devswarm/test_providers.py F401 `devswarm.providers.base.TokenUsage` imported but unused
+tests/devswarm/test_providers.py F401 `devswarm.providers.base.ToolCall` imported but unused
+tests/devswarm/test_providers.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_repo_map.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_repo_map.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_research.py F401 `devswarm.research.search_backend.SearchResult` imported but unused
+tests/devswarm/test_reviewer.py F401 `json` imported but unused
+tests/devswarm/test_reviewer.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_roles.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_roles.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_sandbox.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_sandbox.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_security_escapes.py F401 `devswarm.platform.sandbox.STRICT_DENYLIST` imported but unused
+tests/devswarm/test_security_escapes.py F401 `devswarm.tools.fs_tools.is_in_write_scope` imported but unused
+tests/devswarm/test_security_escapes.py F401 `devswarm.tools.fs_tools.is_protected_path` imported but unused
+tests/devswarm/test_security_escapes.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_self_healing.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_self_healing.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_self_healing.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_self_healing.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_self_healing.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_self_healing.py F401 `devswarm.platform.taskqueue.TaskState` imported but unused
+tests/devswarm/test_self_healing.py F401 `devswarm.providers.base.ChatMessage` imported but unused
+tests/devswarm/test_self_healing.py F401 `devswarm.self_healing.TaskAttempt` imported but unused
+tests/devswarm/test_self_healing.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_self_healing.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_self_healing.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_swarm_completeness.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_swarm_completeness.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_swarm_completeness.py ASYNC221 Async functions should not run processes with blocking methods
+tests/devswarm/test_swarm_completeness.py F401 `devswarm.llm.mock_llm.MockLLM` imported but unused
+tests/devswarm/test_swarm_completeness.py F401 `devswarm.llm.mock_llm.MockLLM` imported but unused
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_swarm_completeness.py PLW1510 `subprocess.run` without explicit `check` argument
+tests/devswarm/test_taskqueue.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_tools.py F401 `devswarm.tools.fs_tools.SecurityPathError` imported but unused
+tests/devswarm/test_tools.py F401 `devswarm.tools.fs_tools.resolve_safe_path` imported but unused
+tests/devswarm/test_tools.py F401 `pathlib.Path` imported but unused
+tests/devswarm/test_tools.py I001 Import block is un-sorted or un-formatted
+tests/devswarm/test_worktrees.py F541 f-string without any placeholders
+tests/devswarm/test_worktrees.py I001 Import block is un-sorted or un-formatted
+tests/fixtures/toy_repo/test_calc.py I001 Import block is un-sorted or un-formatted

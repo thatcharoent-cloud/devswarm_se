@@ -235,13 +235,15 @@ class PRGenerator:
 
         has_cloud = bool(role_telemetry and any(r.get("provider", "ollama") != "ollama" for r in role_telemetry))
         has_local = bool(role_telemetry and any(r.get("provider", "ollama") == "ollama" for r in role_telemetry)) or not has_cloud
-        if has_cloud and has_local:
+        if role_telemetry and all(r.get("provider") == "mock" for r in role_telemetry):
+            inference_mode = "Scripted mock inference"
+        elif has_cloud and has_local:
             inference_mode = "Hybrid (Cloud + Local Inference)"
         elif has_cloud:
             providers_used = sorted({str(r.get("provider", "cloud")) for r in (role_telemetry or []) if r.get("provider") != "ollama"})
             inference_mode = f"Cloud Inference ({', '.join(providers_used)})"
         else:
-            inference_mode = "100% Local Inference via Ollama"
+            inference_mode = "No cloud provider recorded"
 
         markdown = f"""# Pull Request: {goal}
 
@@ -300,14 +302,14 @@ class PRGenerator:
 
 ## Human Product Owner Actions
 
-To merge this pull request into the default branch:
+From the run launcher directory, only after reviewing the evidence and resolving blockers, approve with
 ```bash
-python main.py approve --run-id {run_id}
+devswarm approve {run_id}
 ```
 
-To reject this pull request and retain branch for inspection:
+To decline and retain the branch for inspection, use
 ```bash
-python main.py reject --run-id {run_id} --reason "Your feedback here"
+devswarm reject {run_id} --reason "Your feedback here"
 ```
 """
 

@@ -242,7 +242,7 @@ async def test_orchestrator_auto_replan_splits_failed_task(tmp_path: Path) -> No
         mock_mode=False,
     )
     orch.client = FakeCloudClient(name="fake_cloud")
-    orch.outbound_filter.record_acknowledgment("fake_cloud", "test")
+    orch.outbound_filter.record_acknowledgment("fake_cloud", orch.model)
     t = SwarmTask(id="t1", title="Big task", role="backend", description="Do everything", write_scope=["app.py"])
     orch.task_queue.add_tasks([t])
 
@@ -290,6 +290,11 @@ def test_approval_ignores_transient_pycache_and_ds_store(tmp_path: Path) -> None
     wm.remove_worktree("t1")
 
     from devswarm.platform.readiness import evaluate_run_readiness, resolve_git_sha
+    from devswarm.platform.taskqueue import SwarmTask, TaskQueue, TaskState
+
+    queue = TaskQueue(db_path=run_dir / "tasks.db")
+    queue.add_tasks([SwarmTask(id="t1", title="Calculate", role="backend", description="Update")])
+    queue.set_state("t1", TaskState.DONE)
 
     readiness = evaluate_run_readiness(
         run_id=run_id,
@@ -548,7 +553,7 @@ async def test_auto_replan_drops_deferred_missing_test_scope(tmp_path: Path) -> 
         swarm_dir=tmp_path / ".swarm",
         mock_mode=False,
     )
-    orch.outbound_filter.record_acknowledgment("dummy", "test")
+    orch.outbound_filter.record_acknowledgment("dummy", orch.model)
     t7 = SwarmTask(
         id="T7",
         title="Integration test",

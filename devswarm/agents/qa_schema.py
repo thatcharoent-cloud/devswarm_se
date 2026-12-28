@@ -16,9 +16,11 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from devswarm.platform.sandbox import BaseSandbox
+from devswarm.tools.fs_tools import is_protected_path, resolve_safe_path
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,8 @@ class QATestFile(BaseModel):
     @classmethod
     def validate_test_path(cls, v: str) -> str:
         clean = v.strip().replace("\\", "/")
+        if Path(clean).is_absolute() or ".." in Path(clean).parts or is_protected_path(clean):
+            raise ValueError("QA test path must be a safe, relative file")
         if not (clean.startswith("tests/") or clean.startswith("test_") or clean.endswith("_test.py") or "/test_" in clean):
             raise ValueError(f"QA test path '{v}' must be located in tests/ or start with test_.")
         return clean
@@ -196,7 +200,7 @@ class RedCheckValidator:
 
         # 1. Write test files into worktree without overwriting unrelated pre-existing tests
         for tf in test_suite.test_files:
-            p = (worktree_path / tf.path).resolve()
+            p, _ = resolve_safe_path(tf.path, worktree_path, for_write=True)
             try:
                 p.relative_to(worktree_path)
             except ValueError as exc:
@@ -212,12 +216,14 @@ class RedCheckValidator:
 
         tests_dir = worktree_path / "tests"
         if tests_dir.exists():
-            (tests_dir / "__init__.py").touch(exist_ok=True)
+            test_init, _ = resolve_safe_path("tests/__init__.py", worktree_path, for_write=True)
+            if not test_init.exists():
+                test_init.touch()
             testpaths_cfg = "testpaths = tests\n"
         else:
             testpaths_cfg = ""
 
-        conftest = worktree_path / "conftest.py"
+        conftest = resolve_safe_path("conftest.py", worktree_path, for_write=True)[0]
         if not conftest.exists():
             conftest.write_text(
                 "import sys\nfrom pathlib import Path\n"
@@ -226,7 +232,7 @@ class RedCheckValidator:
                 "    sys.path.insert(0, repo_root)\n",
                 encoding="utf-8",
             )
-        pytest_ini = worktree_path / "pytest.ini"
+        pytest_ini = resolve_safe_path("pytest.ini", worktree_path, for_write=True)[0]
         if not pytest_ini.exists():
             pytest_ini.write_text(f"[pytest]\npythonpath = .\n{testpaths_cfg}", encoding="utf-8")
 

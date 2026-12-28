@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import re
 import shutil
@@ -17,9 +18,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import zipfile
-from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +57,7 @@ def generate_sbom_and_provenance(
     artifact_path: Path | str,
     repo_path: Path | str = ".",
     output_dir: Path | str = ".swarm/release",
-    version: str = "0.2.0",
+    version: str = "",
     ci_run_id: str = "",
 ) -> dict[str, Any]:
     """
@@ -69,6 +71,14 @@ def generate_sbom_and_provenance(
     out = Path(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
+    with zipfile.ZipFile(art) as archive:
+        metadata = [path for path in archive.namelist() if path.endswith(".dist-info/METADATA")]
+        if len(metadata) != 1:
+            raise ReleaseGateError("Expected one wheel metadata file")
+        info = BytesParser().parsebytes(archive.read(metadata[0]))
+        if info["Name"] != "devswarm-se" or not info["Version"] or (version and version != info["Version"]):
+            raise ReleaseGateError("Unexpected distribution name or version")
+        version = info["Version"]
     artifact_digest = sha256_file(art)
     commit_sha = _git_output(repo, ["rev-parse", "HEAD"]) or "unknown"
     branch = _git_output(repo, ["branch", "--show-current"]) or "detached"
@@ -118,7 +128,7 @@ def generate_sbom_and_provenance(
     sbom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        "serialNumber": f"urn:uuid:devswarm-{artifact_digest[:12]}",
+        "serialNumber": uuid.uuid4().urn,
         "version": 1,
         "metadata": {
             "timestamp": timestamp,
@@ -226,6 +236,8 @@ def run_staging_smoke_and_rollback(
 
     provenance = json.loads(prov_file.read_text(encoding="utf-8"))
     live_digest = sha256_file(art)
+    if provenance.get("security_scan", {}).get("passed") is not True:
+        raise ReleaseGateError("Staging requires successful security evidence")
     if live_digest != provenance.get("artifact_digest"):
         raise ReleaseGateError(
             f"Artifact digest mismatch before staging deploy: live={live_digest}, provenance={provenance.get('artifact_digest')}"
@@ -234,6 +246,8 @@ def run_staging_smoke_and_rollback(
     out = Path(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     work_root = Path(staging_root).resolve() if staging_root else Path(tempfile.mkdtemp(prefix="devswarm_staging_"))
+    if work_root.exists() and any(work_root.iterdir()):
+        raise ReleaseGateError("Staging requires a fresh, empty directory")
     work_root.mkdir(parents=True, exist_ok=True)
 
     prev_slot = work_root / "releases" / "previous"
@@ -329,25 +343,41 @@ def promote_release(
 
     digest = prov.get("artifact_digest", "")
     commit_sha = prov.get("commit_sha", "")
-    if not digest or not commit_sha:
+    if not digest or not commit_sha or commit_sha == "unknown":
         raise ReleaseGateError("Provenance missing artifact_digest or commit_sha.")
 
     art_path = Path(prov.get("artifact_path", ""))
-    if art_path.is_file() and sha256_file(art_path) != digest:
+    if not art_path.is_file():
+        raise ReleaseGateError("Missing release artifact")
+    sbom = Path(prov.get("sbom_path", ""))
+    if not sbom.is_file() or sha256_file(sbom) != prov.get("sbom_digest"):
+        raise ReleaseGateError("Missing SBOM or digest mismatch")
+    if sha256_file(art_path) != digest:
         raise ReleaseGateError("Artifact digest changed since provenance generation.")
 
-    if not prov.get("security_scan", {}).get("passed", False):
+    if prov.get("security_scan", {}).get("passed") is not True:
         raise ReleaseGateError("Provenance security scan did not pass.")
 
     if stg.get("artifact_digest") != digest or stg.get("commit_sha") != commit_sha:
         raise ReleaseGateError("Staging record does not match provenance artifact digest / commit SHA.")
-    if not stg.get("smoke_passed", False):
+    if stg.get("smoke_passed") is not True:
         raise ReleaseGateError("Staging smoke tests did not pass.")
 
     if rb.get("artifact_digest") != digest or rb.get("commit_sha") != commit_sha:
         raise ReleaseGateError("Rollback drill does not match provenance artifact digest / commit SHA.")
-    if not rb.get("rollback_passed", False) or not rb.get("rto_met", False):
+    if rb.get("rollback_passed") is not True or rb.get("rto_met") is not True:
         raise ReleaseGateError("Rollback drill did not pass within RTO target.")
+    for evidence in (stg, rb):
+        checks = evidence.get("checks")
+        required = {"config_validate", "cli_help", "health_probe"}
+        if (not isinstance(checks, list) or len(checks) != len(required)
+                or any(not isinstance(c, dict) or not isinstance(c.get("check"), str)
+                       or c.get("passed") is not True or type(c.get("exit_code")) is not int
+                       or c["exit_code"] != 0 for c in checks)
+                or {c["check"] for c in checks} != required):
+            raise ReleaseGateError("Incomplete or failed staging or rollback checks.")
+    if type(live_prod_authorized) is not bool:
+        raise ReleaseGateError("Production authorization must be an explicit boolean.")
 
     clean_owner = owner.strip()
     if not clean_owner:
@@ -357,6 +387,11 @@ def promote_release(
     missing_slos = [k for k in required_slo_keys if not slo_targets.get(k)]
     if missing_slos:
         raise ReleaseGateError(f"SLO definition missing required fields: {missing_slos}")
+
+    elapsed, target = rb.get("rollback_duration_s"), slo_targets["rto_seconds"]
+    if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (elapsed, target))
+            or target <= 0 or not 0 <= elapsed <= target):
+        raise ReleaseGateError("Rollback duration does not meet the promotion RTO target.")
 
     if not incident_workflow_ref.strip():
         raise ReleaseGateError("Incident-to-backlog workflow reference is required for promotion.")

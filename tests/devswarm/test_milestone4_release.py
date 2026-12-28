@@ -149,6 +149,56 @@ def test_release_provenance_staging_rollback_promotion_and_negative_gates(tmp_pa
     assert promo["promotion_status"] == "staged_verified_awaiting_prod_auth"
     assert promo["live_production_authorized"] is False
 
+    def repeat_promotion():
+        return promote_release(
+            provenance_path=rel_dir / "provenance.json", staging_path=rel_dir / "staging_record.json",
+            rollback_path=rel_dir / "rollback_drill.json", owner="fixture", slo_targets=slo,
+            incident_workflow_ref="fixture", output_dir=rel_dir,
+        )
+
+    for filename, flag in [
+        ("provenance.json", "passed"),
+        ("staging_record.json", "smoke_passed"),
+        ("rollback_drill.json", "rollback_passed"),
+        ("rollback_drill.json", "rto_met"),
+    ]:
+        evidence = rel_dir / filename
+        original_record = evidence.read_bytes()
+        record = json.loads(original_record)
+        record.get("security_scan", record)[flag] = "false"
+        evidence.write_text(json.dumps(record))
+        with pytest.raises(ReleaseGateError):
+            repeat_promotion()
+        evidence.write_bytes(original_record)
+
+    for filename, field, value in [
+        ("staging_record.json", "checks", []),
+        ("rollback_drill.json", "checks", [{"passed": True}]),
+        ("rollback_drill.json", "rollback_duration_s", 99999),
+    ]:
+        evidence = rel_dir / filename
+        original_record = evidence.read_bytes()
+        evidence.write_text(json.dumps({**json.loads(original_record), field: value}))
+        with pytest.raises(ReleaseGateError):
+            repeat_promotion()
+        evidence.write_bytes(original_record)
+
+    sbom = Path(prov["sbom_path"])
+    original = sbom.read_bytes()
+    sbom.write_text("{}")
+    with pytest.raises(ReleaseGateError, match="SBOM"):
+        repeat_promotion()
+    sbom.write_bytes(original)
+    backup = wheel_path.rename(tmp_path / "fixture.whl")
+    with pytest.raises(ReleaseGateError, match="Missing release artifact"):
+        repeat_promotion()
+    backup.rename(wheel_path)
+    with pytest.raises(ReleaseGateError, match="empty directory"):
+        run_staging_smoke_and_rollback(
+            artifact_path=wheel_path, provenance_path=rel_dir / "provenance.json",
+            staging_root=staging_dir, output_dir=rel_dir,
+        )
+
     # 7. Negative check: modifying artifact invalidates provenance digest
     with open(wheel_path, "ab") as wf:
         wf.write(b"tamper")
@@ -177,3 +227,19 @@ def test_dora_operations_snapshot(tmp_path: Path):
     assert data["change_fail_rate"] == 0.1
     assert data["deployment_rework_rate"] == 0.1
     assert data["escaped_defects_30d"] == 0
+
+
+def test_ci_permissions_pins_and_timeouts():
+    import re
+
+    raw = Path(".github/workflows/ci.yml").read_text()
+    workflow = yaml.load(raw, Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) == {"push", "pull_request", "workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "secrets." not in raw and "--live-prod-authorized" not in raw
+    job = workflow["jobs"]["verify-and-package"]
+    assert int(job["timeout-minutes"]) <= 30
+    assert "3.11" in job["strategy"]["matrix"]["python"]
+    for step in job["steps"]:
+        if "uses" in step:
+            assert re.fullmatch(r"actions/[a-z-]+@[a-f0-9]{40}", step["uses"])

@@ -275,6 +275,9 @@ def test_human_gates_and_task_briefs(tmp_path):
         ctrl.check_gate_1_spec_approval()
     assert "PAUSED AT GATE 1" in str(exc_info.value)
 
+    with pytest.raises(ValueError, match="spec.md"):
+        ctrl.approve_spec()
+    (artifacts_dir / "spec.md").write_text("Calculator spec")
     # Approve Gate 1
     ctrl.approve_spec("Looks good")
     assert ctrl.check_gate_1_spec_approval() is True
@@ -284,11 +287,14 @@ def test_human_gates_and_task_briefs(tmp_path):
         ctrl.check_gate_2_design_approval()
     assert "PAUSED AT GATE 2" in str(exc_info.value)
 
+    with pytest.raises(ValueError, match="architecture.md"):
+        ctrl.approve_design()
+    (artifacts_dir / "architecture.md").write_text("Calculator design")
     # Approve Gate 2
     ctrl.approve_design("Approved contracts")
     assert ctrl.check_gate_2_design_approval() is True
 
-    # Auto-approve design flag
+    # Legacy auto flag cannot authorize a changed design
     ctrl_auto = PipelineController(
         run_id="run_002",
         repo_path=repo_dir,
@@ -297,7 +303,9 @@ def test_human_gates_and_task_briefs(tmp_path):
         sandbox=sandbox,
         auto_approve_design=True,
     )
-    assert ctrl_auto.check_gate_2_design_approval() is True
+    (artifacts_dir / "architecture.md").write_text("New design")
+    with pytest.raises(GatePausedException):
+        ctrl_auto.check_gate_2_design_approval()
 
     # Test Task Brief Synthesis
     ctrl.spec = PMSpecification(

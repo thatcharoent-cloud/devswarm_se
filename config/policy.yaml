@@ -1,5 +1,5 @@
 # config/policy.yaml
-# Security policy and isolation rules for the local & hybrid engineering swarm.
+# Security policy and isolation rules for the engineering swarm.
 
 # Paths that agents are strictly forbidden from reading or writing
 protected_paths:
@@ -150,9 +150,9 @@ cloud_data_policy:
       - "gate_logs"
       - "source_code"          # Requires --cloud-sees-code if routed to cloud provider
     backend:
-      - "*"                    # Local Ollama by default; gated if cloud
+      - "*"                    # Cloud consent and code policy still apply
     tester:
-      - "*"                    # Local Ollama by default; gated if cloud
+      - "*"                    # Cloud consent and code policy still apply
 
   # Regex patterns automatically redacted before any cloud call is dispatched
   redaction_patterns:

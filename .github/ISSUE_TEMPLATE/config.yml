@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security concern privately
+    url: https://github.com/thatcharoent-cloud/devswarm_se/security/policy
+    about: Read the security policy and contact the maintainer privately. Do not open a public issue.

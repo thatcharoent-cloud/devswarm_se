@@ -13,8 +13,11 @@ Validation rules:
 from __future__ import annotations
 
 import fnmatch
+import math
+import re
 from pathlib import Path
 from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -270,9 +273,20 @@ def validate_engineering_plan(
     if len(plan.tasks) > max_subtasks:
         errors.append(f"Plan task count ({len(plan.tasks)}) exceeds MAX_SUBTASKS ({max_subtasks})")
 
+    if len({task.id for task in plan.tasks}) != len(plan.tasks):
+        errors.append("Task IDs must be unique")
+
     # 1. Role validation & write-scope item count
     total_minutes = 0.0
     for t in plan.tasks:
+        if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", t.id) or ".." in t.id:
+            errors.append("Task ID must be a safe Git branch and directory component")
+        if not math.isfinite(t.minutes_budget) or t.minutes_budget <= 0:
+            errors.append(f"Task '{t.id}' requires a finite positive time budget")
+        for pattern in [*t.write_scope, *t.test_scope]:
+            path = Path(pattern.replace("\\", "/"))
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                errors.append(f"Task '{t.id}' has an unsafe scope")
         if t.role not in enabled:
             errors.append(f"Task '{t.id}' assigns role '{t.role}' which is disabled or nonexistent (enabled: {sorted(enabled)})")
 

@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "devswarm-se"
-version = "0.2.0"
-description = "Autonomous multi-agent software engineering swarm with isolated Git worktrees, Perplexity research, and deterministic quality gates."
+version = "0.3.0rc1"
+description = "Human-reviewed software engineering workflows with isolated Git worktrees and deterministic quality gates."
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     {name = "thatcharoent-cloud"}
 ]

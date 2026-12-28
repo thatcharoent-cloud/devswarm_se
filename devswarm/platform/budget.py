@@ -16,6 +16,7 @@ Replaces dollar-based budgets for local inference:
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 import os
@@ -296,10 +297,10 @@ class CloudBudgetTracker:
         # Load environment override for max run budget
         env_run = os.getenv("MAX_CLOUD_USD")
         if env_run:
-            try:
-                self.max_cloud_usd_run = float(env_run)
-            except ValueError:
-                pass
+            self.max_cloud_usd_run = float(env_run)
+        limits = [self.max_cloud_usd_run, *self.max_cloud_usd_role.values(), *self.max_cloud_usd_provider.values()]
+        if any(not math.isfinite(limit) or limit < 0 for limit in limits):
+            raise ValueError("Cloud budget limits must be finite and non-negative")
 
     @classmethod
     def from_config(cls, providers_config_path: str = "config/providers.yaml", roles_config_path: str = "config/roles.yaml") -> CloudBudgetTracker:
@@ -365,9 +366,8 @@ class CloudBudgetTracker:
 
     def reserve(self, role: str, provider: str, model: str, estimated_cost: float) -> str:
         """Reserve estimated cost against run, provider, and role budgets."""
-        # Free local provider
-        if provider.lower() == "ollama" or estimated_cost == 0.0:
-            return "local_free"
+        if not math.isfinite(estimated_cost) or estimated_cost <= 0:
+            raise CloudBudgetExceededError("Cloud reservations require a finite positive estimate")
 
         # Check total run budget
         projected_total = self.spent_usd_total + self.reserved_usd + estimated_cost
@@ -413,6 +413,8 @@ class CloudBudgetTracker:
 
     def commit(self, res_id: str, actual_cost: float) -> None:
         """Commit actual cost from executed call and release reservation."""
+        if type(actual_cost) not in (float, int) or not math.isfinite(actual_cost) or actual_cost < 0:
+            raise CloudBudgetExceededError("Invalid reported cost. Reservation retained for reconciliation.")
         res = self.active_reservations.pop(res_id, None)
         if not res:
             return

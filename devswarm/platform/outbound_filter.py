@@ -24,8 +24,10 @@ from typing import Any, Callable
 
 import yaml
 
+from devswarm.llm.mock_llm import MockLLM
 from devswarm.platform.config_loader import resolve_config_path
 from devswarm.providers.base import ChatMessage
+from devswarm.providers.mock_provider import MockProvider
 
 logger = logging.getLogger(__name__)
 
@@ -97,35 +99,52 @@ class OutboundFilter:
         except Exception as exc:
             logger.warning("Failed loading cloud policy from %s: %s", self.policy_path, exc)
 
+    def _grants(self) -> dict[str, list[str]]:
+        path = self.swarm_dir / "cloud_ack.json"
+        if path.is_symlink():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict) or data.get("confirmed") is not True:
+            return {}
+        grants = data.get("grants")
+        if not isinstance(grants, dict):
+            # Honor the original recorded provider only.
+            name, model = data.get("first_provider"), data.get("first_model", "")
+            return {name: [model]} if isinstance(name, str) and name and isinstance(model, str) else {}
+        return {key: models for key, models in grants.items()
+                if isinstance(models, list) and all(isinstance(m, str) for m in models)}
+
     def check_cloud_acknowledgment(self, provider: str, model: str, role: str, content_classes: list[str]) -> bool:
-        """Verify that human confirmed cloud calls for this repo, or request it."""
-        ack_file = self.swarm_dir / "cloud_ack.json"
-        if ack_file.exists():
+        """An empty model in a provider grant covers all models for that provider."""
+        granted = self._grants().get(provider, [])
+        if provider and (model in granted or "" in granted):
             return True
-
-        if self.confirmation_callback:
-            approved = self.confirmation_callback(provider, model, role, content_classes)
-            if approved:
-                self.record_acknowledgment(provider, model)
-                return True
-
+        if self.confirmation_callback and self.confirmation_callback(provider, model, role, content_classes):
+            self.record_acknowledgment(provider, model)
+            return True
         raise CloudConfirmationRequiredError(
-            f"Explicit confirmation required before first cloud call to [{provider} ({model})].\n"
-            f"Role: {role}, Content Classes: {content_classes}.\n"
-            f"Run with human approval or create {ack_file}."
+            f"Explicit confirmation required for {provider} ({model}), role {role}. "
+            f"Review data policy before using devswarm confirm-cloud --provider {provider}."
         )
 
-    def record_acknowledgment(self, provider: str = "", model: str = "") -> None:
-        """Save human acknowledgment to .swarm/cloud_ack.json."""
+    def record_acknowledgment(self, provider: str, model: str = "") -> None:
+        if not provider.strip():
+            raise ValueError("A provider name is required for cloud consent")
         self.swarm_dir.mkdir(parents=True, exist_ok=True)
-        ack_file = self.swarm_dir / "cloud_ack.json"
+        grants = self._grants()
+        grants[provider] = [model]
         data = {
             "acknowledged_at": datetime.now(timezone.utc).isoformat(),
-            "first_provider": provider,
-            "first_model": model,
+            "grants": grants,
             "confirmed": True,
         }
-        ack_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        path = self.swarm_dir / "cloud_ack.json"
+        if path.is_symlink():
+            raise SecurityPolicyViolationError("Refusing symlinked cloud consent file")
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def filter_and_validate(
         self,
@@ -138,10 +157,6 @@ class OutboundFilter:
         run_id: str = "",
     ) -> list[ChatMessage]:
         """Validate, redact, and audit an outbound cloud call."""
-        # Local Ollama bypasses cloud outbound filter
-        if provider.lower() == "ollama":
-            return messages
-
         # 1. Offline check for any cloud provider
         if self.offline:
             raise OfflineModeActiveError(
@@ -162,16 +177,15 @@ class OutboundFilter:
 
         # 4. Content class validation per role
         role_allowed = self.allowed_classes_by_role.get(role, [])
-        if "*" not in role_allowed:
-            for cls in content_classes:
-                if cls in ("diffs", "source_code") and not self.cloud_sees_code:
-                    raise SecurityPolicyViolationError(
-                        f"Role '{role}' attempted to send '{cls}' to cloud without --cloud-sees-code flag."
-                    )
-                if cls not in role_allowed:
-                    raise SecurityPolicyViolationError(
-                        f"Content class '{cls}' not permitted for cloud role '{role}' (allowed: {role_allowed})"
-                    )
+        for cls in content_classes:
+            if cls in {"diffs", "source_code", "test_files", "interface_stubs"} and not self.cloud_sees_code:
+                raise SecurityPolicyViolationError(
+                    f"Role '{role}' attempted to send '{cls}' to cloud without --cloud-sees-code flag."
+                )
+            if "*" not in role_allowed and cls not in role_allowed:
+                raise SecurityPolicyViolationError(
+                    f"Content class '{cls}' not permitted for cloud role '{role}' (allowed: {role_allowed})"
+                )
 
         # 5. Redaction and serialization
         redacted_messages: list[ChatMessage] = []
@@ -198,26 +212,22 @@ class OutboundFilter:
             )
         ]
 
+        def sanitize(value):
+            if isinstance(value, dict):
+                return {sanitize(k): sanitize(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [sanitize(v) for v in value]
+            if isinstance(value, str):
+                for pattern in self.redaction_regexes:
+                    value = pattern.sub("[REDACTED_SECRET]", value)
+                for secret in sensitive_env_values:
+                    value = value.replace(secret, "[REDACTED_API_KEY]")
+            return value
+
         for msg in messages:
-            content = msg.content
-            # Redact known sensitive patterns
-            for regex in self.redaction_regexes:
-                content = regex.sub("[REDACTED_SECRET]", content)
-
-            # Redact any env var secrets/API keys currently loaded
-            for val in sensitive_env_values:
-                content = content.replace(val, "[REDACTED_API_KEY]")
-
-            total_bytes += len(content.encode("utf-8"))
-            redacted_messages.append(
-                ChatMessage(
-                    role=msg.role,
-                    content=content,
-                    tool_calls=msg.tool_calls,
-                    tool_call_id=msg.tool_call_id,
-                    name=msg.name,
-                )
-            )
+            data = sanitize(msg.to_dict())
+            total_bytes += len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            redacted_messages.append(ChatMessage.from_dict(data))
 
         # 6. Size cap check
         if total_bytes > self.max_payload_bytes:
@@ -302,14 +312,7 @@ class CloudGateway:
         self.mock_mode = mock_mode
 
     def _is_bypassed_provider(self, provider: Any) -> bool:
-        prov_name = str(getattr(provider, "name", "") or "").lower()
-        if prov_name == "ollama":
-            return True
-        if self.mock_mode and provider.__class__.__name__ in ("MockLLM", "MockProvider"):
-            return True
-        if prov_name == "mock":
-            return True
-        return False
+        return self.mock_mode and isinstance(provider, (MockLLM, MockProvider))
 
     async def chat(
         self,
@@ -352,7 +355,7 @@ class CloudGateway:
 
         res_id: str | None = None
         if self.budget_tracker is not None:
-            est_in_tokens = max(16, sum(len(m.content) for m in safe_messages) // 3)
+            est_in_tokens = max(16, sum(len(json.dumps(m.to_dict())) for m in safe_messages) // 3)
             est_cost = self.budget_tracker.estimate_cost(model, est_in_tokens, max_tokens=max_tokens)
             res_id = self.budget_tracker.reserve(
                 role=role,

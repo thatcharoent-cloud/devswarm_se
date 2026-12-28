@@ -52,6 +52,11 @@ def _seed_verified_readiness(
     base_sha: str | None = None,
 ):
     from devswarm.platform.readiness import evaluate_run_readiness, resolve_git_sha
+    from devswarm.platform.taskqueue import SwarmTask, TaskQueue, TaskState
+
+    queue = TaskQueue(db_path=run_dir / "tasks.db")
+    queue.add_tasks([SwarmTask(id="t1", title="Calculate", role="backend", description="Update")])
+    queue.set_state("t1", TaskState.DONE)
 
     b_sha = base_sha if base_sha is not None else resolve_git_sha(repo_dir, "main")
     c_sha = candidate_sha if candidate_sha is not None else resolve_git_sha(repo_dir, f"swarm/{run_id}")
@@ -241,7 +246,7 @@ def test_dashboard_enforces_same_readiness_and_auth_checks(tmp_path: Path) -> No
 
     def invoke_post(path: str, payload: dict, headers_extra: dict[str, str] | None = None):
         raw = json.dumps(payload).encode("utf-8")
-        hdrs = {"Content-Length": str(len(raw)), "Content-Type": "application/json"}
+        hdrs = {"Host": "127.0.0.1:8787", "X-DevSwarm-Action": "1", "Content-Length": str(len(raw)), "Content-Type": "application/json"}
         if headers_extra:
             hdrs.update(headers_extra)
 
@@ -265,6 +270,16 @@ def test_dashboard_enforces_same_readiness_and_auth_checks(tmp_path: Path) -> No
         h = DummyHandler()
         h.do_POST()
         return h.status_code, json.loads(h.wfile.getvalue().decode("utf-8"))
+
+    for headers, expected in [
+        ({"Origin": "https://untrusted.invalid"}, 403),
+        ({"Host": "untrusted.invalid"}, 403),
+        ({"Content-Length": "65537"}, 400),
+        ({"Content-Type": "text/plain"}, 400),
+        ({"X-DevSwarm-Action": ""}, 403),
+    ]:
+        assert invoke_post(f"/api/runs/{run_id}/reject", {}, headers)[0] == expected
+    assert not (rdir / "REJECTED").exists()
 
     # Blocked run must return 400 from dashboard too
     code, resp = invoke_post(f"/api/runs/{run_id}/approve", {"actor": "reviewer1"})
@@ -342,3 +357,62 @@ def test_dashboard_html_escapes_goal_tags_and_uses_delegated_clicks() -> None:
     assert "addEventListener('click'" in DASHBOARD_HTML
     assert 'onclick="selectRun(' not in DASHBOARD_HTML
 
+
+
+@pytest.mark.parametrize("case", ["missing", "corrupt", "empty", "unknown", "needs_human"])
+def test_risk_acceptance_cannot_replace_completed_tasks(tmp_path, case):
+    import sqlite3
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_test_git_repo(repo)
+    run_id = "run_fixture"
+    create_integration_branch(repo, f"swarm/{run_id}")
+    state = tmp_path / "state"
+    run = state / "runs" / run_id
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text(json.dumps({"run_id": run_id, "target_repo": str(repo)}))
+    rec = _seed_verified_readiness(repo, run, run_id)
+    assert rec.state == "merge-ready"
+    db = run / "tasks.db"
+    if case in ("missing", "corrupt"):
+        db.rename(run / "old.db")
+        if case == "corrupt":
+            db.write_bytes(b"unreadable")
+    else:
+        with sqlite3.connect(db) as conn:
+            if case == "empty":
+                conn.execute("DELETE FROM tasks")
+            else:
+                conn.execute("UPDATE tasks SET state = ?", (case,))
+    with pytest.raises(ApprovalError, match="Task evidence|Incomplete/failed"):
+        ApprovalManager(swarm_dir=state).approve_run(run_id=run_id, risk_decision="accepted")
+    assert "def mul" not in (repo / "calc.py").read_text()
+
+
+@pytest.mark.parametrize("failed_command", ["status", "stash"])
+def test_git_failure_stops_approval_before_checkout(tmp_path, monkeypatch, failed_command):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_test_git_repo(repo)
+    run_id = "run_git_failure"
+    create_integration_branch(repo, f"swarm/{run_id}")
+    state = tmp_path / "state"
+    run = state / "runs" / run_id
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text(json.dumps({"run_id": run_id, "target_repo": str(repo)}))
+    _seed_verified_readiness(repo, run, run_id)
+    (repo / "local.txt").write_text("keep this work")
+    real_run = subprocess.run
+
+    def simulate_failure(args, **kwargs):
+        if args[:2] == ["git", failed_command]:
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="fixture error")
+        assert args[:2] not in (["git", "checkout"], ["git", "merge"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", simulate_failure)
+    with pytest.raises(ApprovalError, match="Unable to"):
+        ApprovalManager(swarm_dir=state).approve_run(run_id=run_id, force=True)
+    assert (repo / "local.txt").read_text() == "keep this work"
+    assert not (run / "APPROVED").exists()
