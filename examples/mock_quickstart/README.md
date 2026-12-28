@@ -1,5 +1,7 @@
 # An offline calculator change
 
+Preview the [real terminal transcript](TRANSCRIPT.md) or open the [asciicast v2 recording](calculator.cast) locally in a compatible player. The recording uses short aliases for temporary paths. Its run ID belongs to a different disposable checkout.
+
 Follow the [installation steps](../../README.md) and run `python -m devswarm.demo`. The module ships in the wheel. [The brief](goal.md) is fixed. No target argument is accepted. A new temporary directory holds the calculator, Git history, worktrees and evidence. Keep the directory until review is complete.
 
 The coordinator validates a scripted two-task plan. Backend changes only calc.py and tester changes only test_calc.py after backend. Inference, review and sandbox commands are simulated. The integrated test gate separately reads the exact Git blobs, checks them against the fixed fixture and runs real pytest in a fresh directory with a third check the workers cannot modify. No arbitrary generated program runs on the host. A scripted APPROVE verdict is not human acceptance.

@@ -1,6 +1,6 @@
 # DevSwarm SE implementation and verification ledger
 
-Local branch `codex/devswarm-readiness` started at `ecedce511f069b4850b8aba5adc5520e3c424ca1` on main. The owner’s December 27 plan remains outside the checkout. Phase entries share their commands, results, risks and file lists across the indicated task IDs. Use `git log --oneline -- docs/IMPLEMENTATION_STATUS.md` to locate the recording commits. All runs use disposable targets. Unless specified, each phase used zero live provider/research requests, $0 spend and no remote changes. Dependency downloads are separate from execution.
+Local branch `codex/devswarm-readiness` started at `ecedce511f069b4850b8aba5adc5520e3c424ca1` on main. The owner’s December 27 plan remains outside the checkout. Phase entries share their commands, results, risks and file lists across the indicated task IDs. Use `git log --oneline -- docs/IMPLEMENTATION_STATUS.md` to locate the recording commits. All runs use disposable targets. Each phase used zero live DevSwarm provider or research requests and $0 API spend. No remote changes. Public documentation lookups, read-only GitHub and PyPI metadata checks and dependency downloads are separate from execution.
 
 ## Phase 0 — Establish the baseline
 
@@ -42,8 +42,8 @@ Inspected adapter HTTP fixtures, mock search, Docker argument/refusal tests and 
 | 3 | DS-030, DS-031, DS-032 | COMPLETE | 2, workflow and clean build |
 | 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | COMPLETE | 3, safety audit and regressions |
 | 5 | DS-050, DS-051, DS-052 | COMPLETE | 4, owner approved project contact |
-| 6 | DS-060, DS-061, DS-062 | IN_PROGRESS | 1–5, 0.3.0rc1 approved subject to uniqueness |
-| 7 | DS-070, DS-071, DS-072 | NOT_STARTED | 6, owner review and genuine evidence |
+| 6 | DS-060, DS-061, DS-062 | COMPLETE | 1–5, 0.3.0rc1 approved subject to uniqueness |
+| 7 | DS-070, DS-071, DS-072 | BLOCKED | Local materials ready. Independent participation pending |
 | 8 | Presets, evidence export, PR integration, evaluation, stacks, dashboard | DEFERRED | 7, feedback and explicit owner decision per proposal |
 
 ## Phase 2 — Reproducible first run
@@ -120,7 +120,7 @@ DS-052 COMPLETE. AC-050/051 PASS. Runbook recommendations match the two matrix j
 
 ## Phase 6 — Local release candidate
 
-**IN_PROGRESS · Reopened after installed output review.** Phase 5 passed on a0aa2b877b72ad7a6995d427356248c88b09e9cd. Inspect version metadata, release help and runbook before building. Reuse the Phase 3 local drill. Separate later handoff documents from the exact tested source commit.
+**COMPLETE · GO locally at c0748fd. HUMAN APPROVAL REQUIRED for public release.** Phase 5 passed on a0aa2b877b72ad7a6995d427356248c88b09e9cd. Inspect version metadata, release help and runbook before building. Reuse the Phase 3 local drill. Separate later handoff documents from the exact tested source commit.
 
 | Task | Plan and gate |
 |---|---|
@@ -136,13 +136,60 @@ DS-061 COMPLETE. AC-061 PASS locally. AC-062 PASS. New local clone, Python 3.13.
 
 **Review.** Cross-checked JUnit totals, archive paths and contents (69 wheel, 74 source), script allowlist, SHA-256, SBOM component hash, provenance, staging and rollback revision bindings with local Python zipfile, tarfile, hashlib, json and ElementTree. No forbidden state, local paths or recognizable secret patterns found in distributions. Built-in scan returned zero findings. Self-generated environment SBOM only. Local CLI/config smoke and same-wheel rollback passed in 0.5727s. Dry run recorded staged_verified_awaiting_prod_auth. No live deployment decision, browser evidence or signed provenance.
 
-DS-062 COMPLETE for local handoff. AC-063 PASS for withholding publication. Owner checklist in release notes. Local ignored directory `dist/0.3.0rc1-5781af3/` contains verification.json, sbom.json, SHA256SUMS and the following files. Rechecked copied artifacts with `shasum -a 256 -c SHA256SUMS`. Preserve these exact bytes. A fresh build can have different hashes.
+The initial build was removed from the handoff directory after review. Do not publish it.
+
+**Reopened DS-061/062 before recording.** Reading the installed console output and generated PR revealed a source-only instruction (`python main.py`) outside the checkout. This invalidated the previous user guidance. Recheck DS-012, DS-021, DS-042 and DS-061. Change CLI, pipeline, orchestrator, approval and PR instructions to the installed executable. During review found unchecked Git status and stash failures before checkout. Fail closed and test both cases in test_approval, test console and PR instructions in test_demo and test_pr. Repeat full build and regression suite before recording. No version ever published by this work. The first local build is superseded and excluded from the handoff.
+
+### Final handoff for 0.3.0rc1
+
+**Only intended source commit** `c0748fd7cd06a44c1153e6a84ec4b985916578ed`. DS-060/061/062 COMPLETE locally. AC-060/061/062 PASS within local scope. AC-063 PASS for withholding publication. No tag created. Later reporting and adoption documents are separate.
+
+**Reverification and review.** Focused `python -m pytest -q tests/devswarm/test_approval.py tests/devswarm/test_demo.py tests/devswarm/test_pr.py` passed 19 in 13.16s. Removed one resolved Ruff finding. New clean clone, same isolated environment and runbook commands as above. `python -m pytest -q -rs --junitxml=results.xml` passed 270 in 38.04s, 0 failures, errors or skips. Both help commands, config validate, mock doctor, pip check, compileall, actionlint, Ruff (408 prior, 0 new), Git diff check, build, strict twine, inventory, wheel smoke, provenance and dry run passed. Repeated the SHA, scan, JUnit, metadata, SBOM and archive inspections above. No unexpected files or matching secrets found. Same-wheel rollback 0.6052s. No production authorization.
+
+Replayed the README block in another fresh checkout and the release notes block from a fresh outside directory. Each ran three real fixture tests successfully. Installed module reported 0.3.0rc1. Parsed generated approve and reject commands with installed parser and checked both help pages without merging. Verified the two completed tasks, +10/−1 diff, main, exact candidate da2a4314b53a, PR and acceptance evidence in `/private/tmp/devswarm-demo-iszh448q/.swarm/runs/run_20261228T063129305279Z/` (temporary). No source-only commands remained in console or PR output.
+
+**Local files** in ignored `dist/0.3.0rc1-c0748fd/` include verification.json, sbom.json and SHA256SUMS. After copying, `shasum -a 256 -c SHA256SUMS` passed again. Preserve the exact bytes. New builds can have different hashes.
 
 | Artifact | SHA-256 |
 |---|---|
-| devswarm_se-0.3.0rc1-py3-none-any.whl | 4947701615b1f96b1843d4e40d061621a252602633cf4aff0a8c2161e1aafd57 |
-| devswarm_se-0.3.0rc1.tar.gz | 9e17a814ce688182699b1830ebc032a5485f6e45841ee48eb74ad394f8d0b6d4 |
+| devswarm_se-0.3.0rc1-py3-none-any.whl | 83c1c5b07ba71b68180ca4feb9d52ca49595ef2b8ee8df06c5d2272af4eee8ef |
+| devswarm_se-0.3.0rc1.tar.gz | 5edc24130908949e7f76dd84fd18084e7c0dfbc2b0bad9305989c8ee40e6f4ab |
 
-Hosted CI NOT VERIFIED. Public distribution NO-GO pending owner authorization, exact-SHA hosted checks and a final publication review. No push, tag, registry upload or account changes. Next DS-070 local preparation only.
+Hosted CI NOT VERIFIED. Public release NO-GO pending exact-SHA hosted checks and owner decisions in the [release checklist](RELEASE_NOTES.md). Next DS-070 local preparation.
 
-**Reopened DS-061/062 before recording.** Reading the installed console output and generated PR revealed a source-only instruction (`python main.py`) outside the checkout. This invalidated the previous user guidance. Recheck DS-012, DS-021, DS-042 and DS-061. Change CLI, pipeline, orchestrator, approval and PR instructions to the installed executable. During review found unchecked Git status and stash failures before checkout. Fail closed and test both cases in test_approval, test console and PR instructions in test_demo and test_pr. Repeat full build and regression suite before recording. No version ever published by this work. The first local build is superseded and excluded from the handoff.
+## Phase 7 — Genuine adoption and feedback
+
+**BLOCKED for genuine adoption · NO-GO for outreach.** Phase 6 candidate c0748fd verified. The README already contains a diagram and examples/mock_quickstart has an onboarding guide. Public source and local candidate differ. Do not point testers to an unavailable build.
+
+| ID | Plan and acceptance |
+|---|---|
+| DS-070 | Record an actual installed demo terminal session under examples/mock_quickstart. Check output against the disposable Git branch and readiness. Link a readable transcript, tutorials and draft post in docs/PILOT.md. Review for data leaks and obtain owner review of the communication plan. |
+| DS-071 | Record read-only GitHub counts and local reproduction separately in docs/ADOPTION_EVIDENCE.md. Track unknowns and a monthly update procedure. Do not collect telemetry. |
+| DS-072 | Add voluntary questions and a trace from reported issue to release. Require actual independent feedback before implementing a requested change. No outreach or public actions authorized. |
+
+**Implementation and verification.** DS-070 local materials PASS. Ran `python -m devswarm.demo` from the installed candidate in a temporary pseudo-terminal. Recorded 64 timed lines in examples/mock_quickstart/calculator.cast (1.78968s). Replayed JSON output records, validated monotonic time, matched the transcript after blank-line normalization and checked for private paths. Shortened three temporary roots. Matched the captured diff to `git diff main...bffccfbc909f` in the calculator and checked base, candidate and absence of APPROVED. Three real fixture passes. No live reviewer claim. The diagram is in README. Ran both code blocks from [PILOT](PILOT.md), including status, rev-parse, worktree list, diff and evidence inspection, then config validate and mock doctor outside the checkout. No separate graphical player verification.
+
+DS-071 [baseline snapshot](ADOPTION_EVIDENCE.md) PASS for recording dated public metadata only. Public GitHub API returned HTTP 200 for repository metadata, releases, tags and issues across all states. No invented installs, testimonials, activity or personal analytics. DS-072 feedback loop described. No external feedback or usage verified. No publication, messages, new telemetry or application submission.
+
+**Owner review and decision.** DS-070 COMPLETE locally. The owner reviewed the proposed approach and chose opt-in collaboration with people interested in the technical topic. Removed personal invitations and participant targets from the draft. No direct outreach. DS-071 COMPLETE for the dated baseline only. Future monthly snapshots depend on real observations. DS-072 BLOCKED pending voluntary independent feedback. Public distribution and hosting remain separate decisions. Next action when a real report arrives is to reproduce it privately where necessary, prioritize safety or onboarding impact and link the fix to verification. Never manufacture a case.
+
+**Regression check.** Disposable snapshot with the recording and tutorials, installed CLI, config and mock doctor passed. Ruff 408 existing and 0 new. `python -m pytest -q -rs` passed 270 in 37.08s with no failures or skips. After the opt-in wording change, python -m pytest -q tests/devswarm/test_configuration.py tests/devswarm/test_contributing.py passed 16 in 0.61s. The tested product source remains c0748fd. No further phases authorized.
+
+## Acceptance matrix
+
+| Scope | Local result | Evidence and remaining gate |
+|---|---|---|
+| DS-001–004 | PASS | ecedce5 baseline reproduced. Known workflow failure resolved in 2038cd8. |
+| AC-010–014 | PASS | Offline help, malformed config, links, YAML parity and clear pilot limits. |
+| AC-020–024 | PASS | Mock-only coordinator, network tripwires, rejection, design pause, installed demo and independent tests. |
+| AC-030–034 | PASS locally | Actionlint, build, installation, inventory, hashes and runbook. AC-031 hosted verification pending. |
+| DS-040–048 | PASS within tested scope | Negative consent, worktree, gates, human approval, recovery, dashboard, redaction and release tests. |
+| DS-049 | PASS for fixed example | Browser, Docker and live evaluation NOT VERIFIED. |
+| AC-050–053 | PASS | Contributor reproduction, template checks, approved reporting address, six draft issues and maintainer guidance. |
+| AC-060–063 | PASS locally | c0748fd, 270 tests, two checked distributions, unsigned local evidence, no publication. |
+| DS-070–072 | Partial | Local recording, tutorials and snapshot. External evidence and feedback-driven changes NOT VERIFIED. |
+| Phase 8 | DEFERRED | No authorized technical expansion or independent demand evidence. |
+
+## Phase 8 — Future direction
+
+**DEFERRED · NO-GO.** Provider presets, evidence export, PR integration, benchmarks, additional stacks and dashboard expansion each require evidence of need, compatibility review, scope, tests and an explicit owner decision. No implementation started.
