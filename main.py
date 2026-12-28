@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""
-main.py — CLI entry-point for the Autonomous Software Engineering Swarm (DevSwarm).
-
-Runs 100% locally on Apple Silicon via Ollama (Metal GPU) and isolated Docker sandboxes.
-
-Commands:
-    # Run the swarm on a codebase to achieve a goal:
-    python main.py --repo /path/to/repo --goal "Add divide function with unit tests"
-    python main.py "Add user login" --repo . --interactive
-
-    # Diagnostic & Benchmark tools:
-    python main.py doctor
-    python main.py bench-models
-    python main.py prepare-image
-
-    # Run inspection, control, and pull request approvals:
-    python main.py status
-    python main.py stop
-    python main.py approve [run_id]
-    python main.py reject [run_id] --reason "Needs more tests"
-"""
+"""DevSwarm CLI for offline mock runs and authorized cloud workflows."""
 
 from __future__ import annotations
 
@@ -62,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the clean DevSwarm argument parser."""
     p = argparse.ArgumentParser(
         prog="devswarm",
-        description="DevSwarm: Autonomous Software Engineering Swarm powered by cloud LLM providers.",
+        description="DevSwarm: human-reviewed engineering workflows with scripted mocks or authorized cloud models.",
     )
 
     subparsers = p.add_subparsers(dest="subcommand", help="Available subcommands")
@@ -124,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Subcommand: confirm-cloud (sanctioned explicit acknowledgment)
     sub_ack = subparsers.add_parser("confirm-cloud", help="Explicitly confirm outbound cloud provider usage for this repository.")
-    sub_ack.add_argument("--provider", default=os.getenv("ORCHESTRATOR_PROVIDER", "siliconflow"), help="Provider name.")
+    sub_ack.add_argument("--provider", default=os.getenv("ORCHESTRATOR_PROVIDER", "openrouter"), help="Provider name.")
     sub_ack.add_argument("--model", default=os.getenv("ORCHESTRATOR_MODEL", ""), help="Model identifier.")
     sub_ack.add_argument("--swarm-dir", default=".swarm", help="Swarm state directory.")
 
@@ -153,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Subcommand: providers (supports "providers doctor")
     sub_prov = subparsers.add_parser("providers", help="Diagnose and check configured LLM providers.")
     sub_prov.add_argument("action", nargs="?", default="doctor", choices=["doctor"], help="Provider action (default: doctor).")
-    sub_prov.add_argument("--mock", action="store_true", help="Run provider doctor in mock/dry-run mode without live calls.")
+    sub_prov.add_argument("--mock", action="store_true", default=argparse.SUPPRESS, help="Run provider doctor in mock/dry-run mode without live calls.")
 
     # Subcommand: cost-estimate
     sub_cost = subparsers.add_parser("cost-estimate", help="Estimate cloud dollar costs for configured models before run.")
@@ -172,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--goal-file", help="Path to a markdown or text file containing requirements/goal.")
     p.add_argument("--interactive", action="store_true", default=False, help="Clarify requirements interactively before planning.")
     p.add_argument("--resume", help="Resume a paused or interrupted run by run_id.")
-    p.add_argument("--roles", help="Comma-separated roles to enable (default: backend,tester).")
+    p.add_argument("--roles", help="Comma-separated roles to enable (adds to enabled YAML roles).")
     p.add_argument(
         "--sandbox-image", default=os.getenv("SANDBOX_IMAGE", "devswarm-sandbox:latest"),
         help="Docker image tag used for command execution (default: devswarm-sandbox:latest).",
@@ -289,7 +269,10 @@ async def async_main(args: argparse.Namespace) -> int:
     if args.subcommand == "providers":
         from devswarm.providers.doctor import ProvidersDoctor
         from devswarm.providers.registry import ProviderRegistry
-        is_mock = bool(getattr(args, "mock", False) or "--mock" in sys.argv)
+        is_mock = args.mock
+        if args.offline and not is_mock:
+            print("Use providers doctor --mock for offline diagnostics.", file=sys.stderr)
+            return 1
         reg = ProviderRegistry(mock_mode=is_mock)
         doc = ProvidersDoctor(registry=reg)
         report_md = await doc.run_diagnostics(skip_live_calls=is_mock)
@@ -482,7 +465,16 @@ async def async_main(args: argparse.Namespace) -> int:
         print("   Usage: python main.py --repo <path> --goal \"<description>\"", file=sys.stderr)
         return 1
 
-    print("🚀 DevSwarm starting (Cloud Software Engineering Swarm)")
+    if args.offline and not args.mock:
+        print("Offline inference requires --mock --offline.", file=sys.stderr)
+        return 1
+    from devswarm.platform.config_loader import validate_all_configs
+
+    ok, errors, _ = validate_all_configs()
+    if not ok:
+        print("Configuration validation failed: " + "; ".join(errors), file=sys.stderr)
+        return 1
+    print("DevSwarm starting in " + ("mock mode (simulated commands)" if args.mock else "cloud mode"))
     print(f"    Repository: {args.repo}")
     print(f"    Goal      : {goal or f'(Resuming run: {args.resume})'}")
 
@@ -519,6 +511,9 @@ def main() -> None:
     setup_logging(args.verbose)
     try:
         sys.exit(asyncio.run(async_main(args)))
+    except ValueError as exc:
+        print(f"Invalid input: {exc}", file=sys.stderr)
+        sys.exit(1)
     except KeyboardInterrupt:
         print("\n🛑 Swarm interrupted by user (Ctrl-C). State preserved.", file=sys.stderr)
         sys.exit(130)

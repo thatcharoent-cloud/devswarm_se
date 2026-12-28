@@ -4,7 +4,10 @@ devswarm.platform.config_loader — Packaged YAML resolution and deterministic c
 
 from __future__ import annotations
 
+import math
+import os
 import re
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Any
 
@@ -39,11 +42,76 @@ def resolve_config_path(config_path: str | Path, repo_path: str | Path | None = 
         if candidate_cfg.exists():
             return candidate_cfg
 
+    if raw.is_absolute() or raw.parent not in (Path("."), Path("config")):
+        return raw
     bundled = PACKAGE_DEFAULT_CONFIG_DIR / raw.name
     if bundled.exists():
         return bundled
 
     return raw
+
+
+def read_mapping(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise ValueError(f"Missing configuration file: {path}")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        # Parser exceptions can quote secret-bearing lines from malformed files.
+        raise ValueError(f"{path.name}: unreadable file or invalid YAML syntax") from None
+    if not isinstance(data, dict) or not data:
+        raise ValueError(f"{path.name}: expected a non-empty YAML mapping")
+    return data
+
+
+def validate_bindings(config: dict, role_config: dict) -> list[str]:
+    """Single routing contract for validation and the runtime registry."""
+    providers = config.get("providers")
+    if not isinstance(providers, dict) or not providers:
+        return ["providers.yaml: 'providers' must be a non-empty mapping"]
+    errors = []
+    for name, entry in providers.items():
+        if not isinstance(name, str) or not name.strip() or name.lower() in {"mock", "ollama"}:
+            errors.append("providers.yaml: invalid or reserved provider name")
+            continue
+        if not isinstance(entry, dict) or entry.get("type") not in (
+            "anthropic", "openai", "openai_compatible", "deepseek", "gemini"
+        ):
+            errors.append(f"providers.yaml: unsupported provider type for {name}")
+            continue
+        try:
+            endpoint = urlsplit(str(entry.get("base_url", "")))
+            if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None or endpoint.query or endpoint.fragment:
+                raise ValueError
+            _ = endpoint.port
+        except ValueError:
+            errors.append(f"providers.yaml: {name} requires an HTTPS base_url without credentials")
+        if "api_key" in entry or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(entry.get("api_key_env") or "")):
+            errors.append(f"providers.yaml: use only an api_key_env variable name for {name}")
+        timeout, retries = entry.get("default_timeout_s", 60), entry.get("max_retries", 3)
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0 or type(retries) is not int or retries < 0:
+            errors.append(f"providers.yaml: invalid timeout or retries for {name}")
+    models = config.get("models", {})
+    if not isinstance(models, dict):
+        return [*errors, "providers.yaml: models must be a mapping"]
+    for model, details in models.items():
+        if not isinstance(details, dict) or not isinstance(details.get("provider"), str) or details["provider"] not in providers:
+            errors.append(f"providers.yaml: model {model} references unknown provider")
+    roles = role_config.get("roles")
+    if not isinstance(roles, dict) or not roles:
+        return [*errors, "roles.yaml: roles must be a non-empty mapping"]
+    for role, entry in roles.items():
+        if not isinstance(entry, dict):
+            errors.append(f"roles.yaml: role {role} must be a mapping")
+            continue
+        provider, model = entry.get("provider"), entry.get("model")
+        if not isinstance(provider, str) or provider not in providers:
+            errors.append(f"roles.yaml: role {role} references missing or unknown provider")
+        elif not isinstance(model, str) or not model.strip() or model == "<set model id>":
+            errors.append(f"roles.yaml: set an explicit model for {role}")
+        elif model in models and isinstance(models[model], dict) and models[model].get("provider") != provider:
+            errors.append(f"roles.yaml: model/provider mismatch for {role}")
+    return errors
 
 
 def validate_all_configs(base_dir: str | Path | None = None) -> tuple[bool, list[str], dict[str, str]]:
@@ -59,38 +127,16 @@ def validate_all_configs(base_dir: str | Path | None = None) -> tuple[bool, list
         rel = Path("config") / fname
         p = resolve_config_path(rel, repo_path=base_dir)
         resolved[fname] = str(p)
-        if not p.exists():
-            errors.append(f"Missing configuration file: {fname} (checked {rel} and packaged defaults)")
-            continue
         try:
-            data = yaml.safe_load(p.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                errors.append(f"{fname}: top-level YAML must be a mapping")
-                continue
-            parsed[fname] = data
-        except Exception as exc:
-            errors.append(f"{fname}: invalid YAML syntax ({exc})")
+            parsed[fname] = read_mapping(p)
+        except ValueError as exc:
+            errors.append(str(exc))
 
-    # 1. Validate providers.yaml
-    prov_cfg = parsed.get("providers.yaml", {})
-    providers_map = prov_cfg.get("providers", {})
-    if prov_cfg and not isinstance(providers_map, dict):
-        errors.append("providers.yaml: 'providers' must be a mapping")
-        providers_map = {}
-
-    # 2. Validate roles.yaml & bindings
-    roles_cfg = parsed.get("roles.yaml", {})
-    roles_map = roles_cfg.get("roles", {})
-    if roles_cfg and not isinstance(roles_map, dict):
-        errors.append("roles.yaml: 'roles' must be a mapping")
-    elif roles_map:
-        for role_name, spec in roles_map.items():
-            if not isinstance(spec, dict):
-                errors.append(f"roles.yaml: role '{role_name}' must be a mapping")
-                continue
-            pref_prov = spec.get("preferred_provider")
-            if pref_prov and providers_map and pref_prov not in providers_map and pref_prov != "ollama":
-                errors.append(f"roles.yaml: role '{role_name}' references unknown provider '{pref_prov}'")
+    if "providers.yaml" in parsed and "roles.yaml" in parsed:
+        config = parsed["providers.yaml"]
+        errors.extend(validate_bindings(config, parsed["roles.yaml"]))
+        if not errors and os.getenv("ORCHESTRATOR_PROVIDER", "openrouter") not in config["providers"]:
+            errors.append("ORCHESTRATOR_PROVIDER: unknown provider, check providers.yaml")
 
     # 3. Validate policy.yaml
     pol_cfg = parsed.get("policy.yaml", {})
@@ -99,9 +145,13 @@ def validate_all_configs(base_dir: str | Path | None = None) -> tuple[bool, list
         if not isinstance(cp, dict):
             errors.append("policy.yaml: 'cloud_data_policy' must be a mapping")
         else:
-            if int(cp.get("max_payload_bytes", 0) or 0) <= 0:
+            if type(cp.get("max_payload_bytes")) is not int or cp["max_payload_bytes"] <= 0:
                 errors.append("policy.yaml: 'cloud_data_policy.max_payload_bytes' must be positive")
-            for idx, pat in enumerate(cp.get("redaction_patterns", []) or []):
+            patterns = cp.get("redaction_patterns")
+            if not isinstance(patterns, list) or not patterns:
+                errors.append("policy.yaml: provide a list of redaction_patterns")
+                patterns = []
+            for idx, pat in enumerate(patterns):
                 try:
                     re.compile(str(pat))
                 except re.error as exc:

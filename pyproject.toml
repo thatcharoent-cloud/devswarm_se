@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "devswarm-se"
 version = "0.2.0"
-description = "Autonomous multi-agent software engineering swarm with isolated Git worktrees, Perplexity research, and deterministic quality gates."
+description = "Human-reviewed software engineering workflows with isolated Git worktrees and deterministic quality gates."
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}

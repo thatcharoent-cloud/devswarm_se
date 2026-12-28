@@ -1,25 +1,40 @@
-# DevSwarm
+# DevSwarm SE
 
-DevSwarm helps turn a product brief into working software. Give it a Git repository and a feature request, and it coordinates agents to write a spec, design the change, build it, and check the result. For a web feature, the goal is a usable interface backed by real application logic and data. A person reviews the candidate before merging it.
+Turn a small feature brief into an inspectable Git candidate. DevSwarm validates a model-proposed plan, schedules scoped worktrees in dependency order, runs checks and records the review. You decide whether to merge. Start with a disposable Python project.
 
-## What a finished feature looks like
+```mermaid
+flowchart LR
+  A[Brief] --> B[Optional PM and architecture with human gates]
+  B --> Q[Optional QA checks]
+  Q --> C[Validated task plan]
+  C --> D[Scoped Git worktrees]
+  D --> E[Integrated gates and review]
+  E -->|bounded repair| D
+  E --> F[Evidence and human decision]
+```
 
-- **The feature works.** The agreed behavior is available through the product's normal interface. Tests cover the main flow, important edge cases, and regressions.
-- **The interface is usable.** Try the feature in a browser at relevant screen sizes. Check that users can complete the task by keyboard and understand loading, empty, and error states where those states apply.
-- **The backend behaves correctly.** Verify business rules, input validation, API responses, and persistence where the feature uses storage.
-- **The pieces work together.** For a full-stack feature, run the user flow from the browser through the API and data store. Check what the user sees, what the app saves, and how it handles a failure.
+## First run without credentials
 
-Agree on these checks before implementation. Run them against the exact revision under review, and review the source for maintainability and any feature-specific security, reliability, or performance requirements.
+Start in a clean DevSwarm checkout with Python 3.11+ and Git. Dependency installation may need package-index access. The following checks need neither Docker nor API keys. Use a fresh virtual environment.
 
-The full-stack pilot is still in progress. The sample app has passed tests for its HTTP API and storage. Its browser behavior and visual design still need review. DevSwarm's own tests cover the tool itself.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+devswarm config validate
+devswarm providers doctor --mock
+```
 
-## How a run works
+Expect five resolved YAML paths and a catalog-only report. This does not validate any live model, key, price or service. A plain `--mock --offline` run uses simulated model responses and simulated command results. It cannot implement an arbitrary brief. `--offline` alone provides no inference. The former Ollama adapter is unsupported.
 
-With the planning and QA roles enabled, DevSwarm writes a spec and design for you to review. QA adds tests before implementation and checks that they fail for the expected reason. The implementation agents work on separate Git worktrees, and independent tasks can run in parallel.
+## Verification scope
 
-DevSwarm tests each task and checks the combined changes before review. When a check fails or the reviewer finds a defect, it can try a bounded repair and run the checks again. It records the results, review findings, and acceptance evidence in `PR.md` under the run directory. You can inspect the candidate branch in Git or use the local dashboard to follow the run.
-
-Python is the best starting point. The default sandbox image contains Python test tools. For other stacks or browser tests, use an image that includes the runtimes, dependencies, and test tools your project needs.
+| Environment | Evidence |
+|---|---|
+| macOS arm64, Python 3.13 | Local mock tests and disposable Git worktrees |
+| Linux, Windows, other Python versions | No local verification claimed |
+| Live providers, Docker, other languages | Require separate validation with the selected tools and project |
+| Browser and full-stack pilot | In progress. Browser behavior, accessibility and visual design remain unverified |
 
 ### Frontend verification
 
@@ -36,46 +51,15 @@ The command runs in the sandbox against the integrated candidate before review a
 
 For acceptance criteria with a verification method beginning with `Browser E2E`, map the criterion to the full pytest node ID and use verbose pytest output (`-v` or `-rA`). DevSwarm looks for that test's result in the end-to-end gate output. A passing unit or HTTP suite leaves that criterion pending.
 
-## Getting started
+## Optional cloud workflow
 
-You'll need Git and Python 3.11 or newer. The example below also uses Docker for command isolation and a running Ollama instance with a local model installed. Run these commands from the DevSwarm checkout.
+Live diagnostics and runs can cost money and disclose project data. Review [configuration and privacy](docs/CONFIGURATION.md) first. Use only authorized, clean target repositories with a main branch, a trusted working directory and a prepared Docker image. Run `devswarm prepare-image` only in a clean build directory. It may create a Dockerfile and build with network access. Keep host execution disabled.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-devswarm config validate
-devswarm prepare-image
-```
-
-If you don't have a `.env` file yet, copy `.env.example`. For a local run, set `ORCHESTRATOR_PROVIDER=ollama` and set `ORCHESTRATOR_MODEL` and `DEFAULT_LOCAL_MODEL` to a model tag you have installed in Ollama. You can also configure cloud providers in `config/roles.yaml` and `config/providers.yaml`.
-
-### Start a run
-
-Use a clean target repository. Choose a small feature with observable behavior so you can check the result yourself.
-
-```bash
-devswarm --offline \
-  --repo /path/to/your/project \
-  --goal "Add a priority filter that preserves the current search and shows an empty state when nothing matches" \
-  --roles pm,architect,qa,backend,frontend,tester,reviewer
-```
-
-Use `--goal-file` if you already have a brief on disk. For cloud runs, configure the provider and its credentials, then use `devswarm confirm-cloud --provider PROVIDER_NAME` before starting. Use `--cloud-sees-code` only for projects whose code you can share with that provider. Perplexity research is optional and uses `SEARCH_BACKEND=perplexity` and `PERPLEXITY_API_KEY`.
+For an authorized project, configure each provider, model and budget, then record consent with `devswarm confirm-cloud --provider PROVIDER_NAME`. Use `--repo /path/to/target` with `--goal "your brief"` or `--goal-file brief.md`. Add `--roles pm,architect,qa,reviewer` for planning, approvals, test-first QA and specialist review. Authorize code disclosure separately with `--cloud-sees-code` only when permitted. This live workflow has not been exercised in the offline verification.
 
 ### Review and resume
 
-The example pauses for review twice. Read `spec.md`, approve it, and resume. When the run pauses again, read `architecture.md` and approve the design. Replace `RUN_ID` with the ID printed by DevSwarm, and keep the same execution options when you resume.
-
-```bash
-cat .swarm/runs/RUN_ID/artifacts/spec.md
-devswarm approve-spec RUN_ID
-devswarm --resume RUN_ID --offline
-
-cat .swarm/runs/RUN_ID/artifacts/architecture.md
-devswarm approve-design RUN_ID
-devswarm --resume RUN_ID --offline
-```
+Keep the same trusted working directory, repository, mode and roles. With PM and architecture enabled, inspect `.swarm/runs/RUN_ID/artifacts/spec.md`, then use `devswarm approve-spec RUN_ID` only if accepted. Resume with `devswarm --resume RUN_ID` and the original options. Inspect `artifacts/architecture.md` before `devswarm approve-design RUN_ID` and resume again. Omitting mock flags can select cloud mode. A pause may exit successfully while awaiting approval.
 
 ### Inspect the candidate
 
@@ -87,12 +71,15 @@ git -C /path/to/your/project diff main...swarm/RUN_ID
 
 You can also open the dashboard with `devswarm ui` at `http://127.0.0.1:8787`. Check the diff and acceptance evidence before merging. If the run is ready and you accept the change, use `devswarm approve RUN_ID`. To send it back, use `devswarm reject RUN_ID --reason "Describe what needs to change"`. Use `devswarm stop` to request a stop.
 
+If configuration fails, check the printed path, provider type, role bindings and model names. For a blocked run inspect `READINESS.json`, the gate results and Git revision before retrying. Keep the dashboard on loopback.
+
 ## Working on DevSwarm
 
 ```bash
+python -m pip install setuptools wheel
 python -m pytest -q
 ```
 
-The test suite is in `tests/`. Start with `main.py` for the CLI, `devswarm/dev_orchestrator.py` and `devswarm/pipeline.py` for the run workflow, and `config/` for roles, providers, and quality checks. Packaging and release procedures for DevSwarm are documented in the [operations runbook](docs/OPERATIONS_RUNBOOK.md).
+The [architecture](docs/ARCHITECTURE.md) distinguishes runtime behavior from proposed checks. See the [verification ledger](docs/IMPLEMENTATION_STATUS.md) for known failures. The test suite is in `tests/`. Start with `main.py` for the CLI, `devswarm/dev_orchestrator.py` and `devswarm/pipeline.py` for the run workflow, and `config/` for roles, providers, and quality checks. Packaging and release procedures for DevSwarm are documented in the [operations runbook](docs/OPERATIONS_RUNBOOK.md).
 
 DevSwarm is licensed under the [MIT License](LICENSE).

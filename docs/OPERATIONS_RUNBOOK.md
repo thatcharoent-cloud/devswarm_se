@@ -3,7 +3,7 @@
 ## Service Level Objectives (SLOs) & Ownership
 
 - **Service Name**: `devswarm-se`
-- **Primary On-Call Owner**: Release Engineering (`release-engineering@devswarm.local`)
+- **Primary On-Call Owner**: repository maintainer. Targets below are illustrative and unmeasured.
 - **Availability / CLI Run Completion SLO**: >= 99.0% verified staging readiness checks pass without unhandled crashes
 - **Rollback Recovery Time Objective (RTO)**: <= 10.0 seconds for local packaged slot revert (measured in `rollback_drill.json`)
 - **Health Signals Linked at Promotion**:
@@ -15,10 +15,10 @@
 ## Release & Promotion Pipeline
 
 1. **Build & Provenance**:
-   - CI (`.github/workflows/ci.yml`) runs unit/integration tests (`pytest -q`), compiles bytecode, builds `devswarm_se-<version>-py3-none-any.whl`, and generates `provenance.json` + CycloneDX `sbom.json`.
+   - Planned CI (workflow currently excluded from Git) would run unit/integration tests (`pytest -q`), compiles bytecode, builds `devswarm_se-<version>-py3-none-any.whl`, and generate `provenance.json` + CycloneDX `sbom.json`.
    - `provenance.json` binds `artifact_digest` (SHA-256) to `commit_sha`, `ci_run_id`, and static security scan results.
 2. **Staging Smoke & Timed Rollback Drill**:
-   - `devswarm release stage-and-rollback --artifact <whl> --provenance <prov.json>` verifies live digest against provenance, installs into an isolated staging slot outside the source checkout, runs CLI/config/health probes, reverts to the baseline release slot (`N-1`), and measures rollback duration against `--rto-seconds`.
+   - `devswarm release stage-and-rollback --artifact <whl> --provenance <prov.json>` verifies live digest against provenance, extracts a wheel into a local staging slot outside the source checkout, runs CLI/config/health probes, reverts to the baseline release slot (`N-1`), and measures rollback duration against `--rto-seconds`.
 3. **Production Promotion Authorization**:
    - Production deployment requires explicit release-owner authorization against the exact staged digest (`--live-prod-authorized` only when authorized against target environment).
    - `devswarm release promote` rejects mismatched digests, missing staging/rollback evidence, missing SLO targets, or missing owner/incident links.

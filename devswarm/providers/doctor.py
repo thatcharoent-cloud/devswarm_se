@@ -1,5 +1,5 @@
 """
-devswarm.providers.doctor — Unified diagnostic suite for cloud and local providers.
+devswarm.providers.doctor — Unified diagnostic suite for configured providers.
 
 Checks for each configured provider and model:
   1. API Key present in environment
@@ -45,7 +45,7 @@ class ProviderCheckResult:
 
 
 class ProvidersDoctor:
-    """Runs diagnostics across configured hybrid swarm providers."""
+    """Runs diagnostics across configured cloud providers."""
 
     def __init__(self, registry: ProviderRegistry | None = None) -> None:
         self.registry = registry or ProviderRegistry()
@@ -61,9 +61,9 @@ class ProvidersDoctor:
         key_env = cfg.get("api_key_env", "")
         api_key = os.getenv(key_env) if key_env else None
 
-        key_present = bool(api_key) or skip_live_calls or self.registry.mock_mode
+        key_present = bool(api_key)
 
-        if not key_present:
+        if not key_present and not skip_live_calls:
             return ProviderCheckResult(
                 provider=provider_name,
                 model=model_name,
@@ -86,12 +86,12 @@ class ProvidersDoctor:
                 provider=provider_name,
                 model=model_name,
                 key_present=key_present,
-                model_exists=True,
-                tool_call_ok=True,
-                schema_ok=True,
+                model_exists=False,
+                tool_call_ok=False,
+                schema_ok=False,
                 pricing_known=pricing_known,
-                latency_ms=10.0,
-                status="PASS" if pricing_known else "WARN",
+                latency_ms=0.0,
+                status="MOCK",
                 details="Dry run / mocked validation",
             )
 
@@ -213,6 +213,13 @@ class ProvidersDoctor:
 
     async def run_diagnostics(self, skip_live_calls: bool = False) -> str:
         """Run diagnostics for all active roles and format markdown report."""
+        if skip_live_calls or self.registry.mock_mode:
+            rows = ["Mock diagnostics (catalog only). No keys, models, capabilities or latency verified."]
+            for role, binding in self.registry.roles_config.items():
+                model = binding["model"]
+                priced = "pricing" in self.registry.models_catalog.get(model, {})
+                rows.append(f"- {role}: {binding['provider']} / {model} (pricing listed: {priced})")
+            return "\n".join(rows)
         lines = [
             "# 🩺 Swarm Providers Diagnostic Report",
             "",

@@ -4,7 +4,7 @@
 
 roles:
   pm:
-    enabled: false                     # Activated in hybrid spec pipeline
+    enabled: false                     # Activated in the spec pipeline
     description: "Product Manager: researches competitor UX benchmarks via Perplexity and converts goals into spec.md with testable ACs (AC-1..n) and open questions."
     provider: "openrouter"              # Configured cloud provider
     model: "google/gemini-4-hydrogen"   # OpenRouter model ID in config/providers.yaml
@@ -26,7 +26,7 @@ roles:
     minutes_budget: 5.0
 
   architect:
-    enabled: false                     # Activated in hybrid architecture pipeline
+    enabled: false                     # Activated in the architecture pipeline
     description: "Software Architect: designs stack, API endpoints, UI prototype blueprint, folder structure, interface contract stubs, ADRs, and technical risks from spec + research."
     provider: "openrouter"              # Configured cloud provider
     model: "anthropic/claude-sonnet-5.5"            # OpenRouter model ID in config/providers.yaml
@@ -53,7 +53,7 @@ roles:
     enabled: false                     # Activated in test-first & post-implementation pipeline
     description: "QA Engineer: writes test-first test suites from ACs/contracts (RED-check verified) and conducts post-implementation review."
     provider: "openrouter"              # Configured cloud provider
-    model: "anthropic/claude-sonnet-5.5" # Native strict json_schema without thinking-budget truncation
+    model: "anthropic/claude-sonnet-5.5"
     thinking: false
     max_tokens: 4096
     budget_usd: 1.00
@@ -80,7 +80,7 @@ roles:
     model: "deepseek/deepseek-v4.1-flash-1017"           # Matches entry in config/providers.yaml
     thinking: false
     max_tokens: 4096                                 # Can increase output window (up to 4096+)
-    budget_usd: 1.00                                 # Allocate USD budget ($0.07 / $0.28 per 1M tokens)
+    budget_usd: 1.00
     search_enabled: true
     allowed_content_classes:
       - "*"

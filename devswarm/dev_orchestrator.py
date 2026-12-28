@@ -139,7 +139,7 @@ class DevOrchestrator:
         self.escalate_to_cloud = escalate_to_cloud
         self.auto_approve_design = auto_approve_design
         self.waived_acs = waive_ac or []
-        self.offline = offline
+        self.offline = offline or mock_mode or isinstance(client, MockLLM)
         self.cloud_sees_code = cloud_sees_code
         self.log_payloads = log_payloads
         self.mock_mode = mock_mode
@@ -264,9 +264,8 @@ class DevOrchestrator:
             ),
         )
 
-        providers_cfg = resolve_config_path("config/providers.yaml", repo_path=self.repo_path)
-        if not providers_cfg.exists() and (self.swarm_dir.parent / "config/providers.yaml").exists():
-            providers_cfg = self.swarm_dir.parent / "config/providers.yaml"
+        # Never let a target repository redirect the operator's credentials.
+        providers_cfg = resolve_config_path("config/providers.yaml")
 
         is_mock = self.mock_mode or (hasattr(self.client, "__class__") and self.client.__class__.__name__ == "MockLLM")
         self.cloud_gateway = CloudGateway(
@@ -277,6 +276,7 @@ class DevOrchestrator:
         )
         self.provider_registry = ProviderRegistry(
             providers_config_path=providers_cfg,
+            roles_config_path=roles_config_path,
             mock_mode=is_mock,
             offline=self.offline,
         )
@@ -290,10 +290,7 @@ class DevOrchestrator:
         debugger_provider = None
         debugger_model = "claude-3-5-haiku"
         if self.escalate_to_cloud:
-            try:
-                debugger_provider = self.provider_registry.get_provider("anthropic")
-            except Exception:
-                debugger_provider = self.provider_registry.get_default_provider()
+            debugger_provider = self.provider_registry.get_provider("anthropic")
 
         self.escalation_handler = CloudEscalationHandler(
             enabled=self.escalate_to_cloud,
@@ -381,7 +378,7 @@ class DevOrchestrator:
         return assumptions
 
     async def generate_plan(self, assumptions: list[str]) -> EngineeringPlan:
-        """Query local model for structured EngineeringPlan and validate with deterministic retry."""
+        """Query planner for structured EngineeringPlan and validate with deterministic retry."""
         p_path = self.run_dir / "plan.json"
         contract_paths: list[str] = []
         deliverable_paths: list[str] = []
@@ -832,11 +829,8 @@ class DevOrchestrator:
 
             coros = []
             for task in batch:
-                try:
-                    r_prov, _, _, _, _ = self.provider_registry.get_role_binding(task.role)
-                    prov_name = r_prov.name
-                except Exception:
-                    prov_name = "ollama"
+                r_prov, _, _, _, _ = self.provider_registry.get_role_binding(task.role)
+                prov_name = r_prov.name
                 coros.append(
                     self.two_pool_scheduler.execute_task_with_pool(
                         task,
@@ -1494,14 +1488,7 @@ class DevOrchestrator:
         task_model = self.model
         task_client = self.client
         if not is_mock:
-            try:
-                prov, role_model, _, _, _ = self.provider_registry.get_role_binding(task.role)
-                if role_model:
-                    task_model = role_model
-                if prov.name != "ollama":
-                    task_client = prov
-            except Exception:
-                pass
+            task_client, task_model, _, _, _ = self.provider_registry.get_role_binding(task.role)
 
         res = await run_agent_loop(
             task_id=task.id,

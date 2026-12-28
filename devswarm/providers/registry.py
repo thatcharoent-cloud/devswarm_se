@@ -2,7 +2,7 @@
 devswarm.providers.registry — Provider factory and role resolution.
 
 Resolves provider instances and role bindings from config/providers.yaml and
-config/roles.yaml. Supports --offline fallback to local Ollama models.
+config/roles.yaml. Offline inference requires mock mode.
 """
 
 from __future__ import annotations
@@ -12,9 +12,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-import yaml
 
-from devswarm.platform.config_loader import resolve_config_path
+from devswarm.platform.config_loader import read_mapping, resolve_config_path, validate_bindings
 from devswarm.providers.anthropic_adapter import AnthropicAdapter
 from devswarm.providers.base import BaseProvider, ModelPricing
 from devswarm.providers.mock_provider import MockProvider
@@ -50,20 +49,15 @@ class ProviderRegistry:
 
     def load(self) -> None:
         """Load providers and roles YAML configurations."""
-        if self.providers_config_path.exists():
-            try:
-                data = yaml.safe_load(self.providers_config_path.read_text(encoding="utf-8")) or {}
-                self.providers_config = data.get("providers", {})
-                self.models_catalog = data.get("models", {})
-            except Exception as exc:
-                logger.warning("Failed loading providers config from %s: %s", self.providers_config_path, exc)
-
-        if self.roles_config_path.exists():
-            try:
-                rdata = yaml.safe_load(self.roles_config_path.read_text(encoding="utf-8")) or {}
-                self.roles_config = rdata.get("roles", {})
-            except Exception as exc:
-                logger.warning("Failed loading roles config from %s: %s", self.roles_config_path, exc)
+        data = read_mapping(self.providers_config_path)
+        roles = read_mapping(self.roles_config_path)
+        errors = validate_bindings(data, roles)
+        if errors:
+            raise ValueError("; ".join(errors))
+        self.providers_config = data["providers"]
+        self.models_catalog = data.get("models", {})
+        self.roles_config = roles["roles"]
+        self._instances.clear()
 
     def register_provider(self, name: str, provider: BaseProvider) -> None:
         """Manually register a provider instance (useful for tests and mocks)."""
@@ -76,10 +70,14 @@ class ProviderRegistry:
                 self._instances[name] = MockProvider(name=name)
             return self._instances[name]
 
+        if self.offline:
+            raise ValueError("No live provider in offline mode. Use --mock --offline.")
         if name in self._instances:
             return self._instances[name]
 
-        cfg = self.providers_config.get(name, {})
+        if name not in self.providers_config:
+            raise ValueError(f"providers.yaml: unknown provider {name!r}")
+        cfg = self.providers_config[name]
         p_type = cfg.get("type", name)
         base_url = cfg.get("base_url", "")
         key_env = cfg.get("api_key_env", "")
@@ -95,12 +93,7 @@ class ProviderRegistry:
 
         # Instantiate provider adapter
         inst: BaseProvider
-        if p_type == "ollama":
-            raise ValueError(
-                f"Provider '{name}' uses local Ollama, which has been removed. "
-                "Configure a cloud provider (e.g. openrouter, siliconflow, anthropic, openai) in config/providers.yaml."
-            )
-        elif p_type == "anthropic":
+        if p_type == "anthropic":
             inst = AnthropicAdapter(
                 base_url=base_url or "https://api.anthropic.com/v1",
                 api_key=api_key,
@@ -117,14 +110,7 @@ class ProviderRegistry:
                 models_catalog=self.models_catalog,
             )
         else:
-            logger.warning("Unknown provider type '%s' for '%s'. Falling back to OpenAI compatible.", p_type, name)
-            inst = OpenAICompatibleAdapter(
-                name=name,
-                base_url=base_url,
-                api_key=api_key,
-                default_timeout_s=timeout,
-                models_catalog=self.models_catalog,
-            )
+            raise ValueError(f"Unsupported provider type for {name}")
 
         self._instances[name] = inst
         return inst
@@ -137,9 +123,11 @@ class ProviderRegistry:
     def get_role_binding(self, role: str) -> tuple[BaseProvider, str, bool, int, list[str]]:
         """
         Resolves the provider, model, thinking toggle, max_tokens, and allowed content classes for a role.
-        Applies --offline fallback if active.
+        Rejects implicit routing for unconfigured roles.
         """
-        role_cfg = self.roles_config.get(role, {})
+        if role not in self.roles_config:
+            raise ValueError(f"roles.yaml: unconfigured role {role!r}")
+        role_cfg = self.roles_config[role]
         default_prov = os.getenv("ORCHESTRATOR_PROVIDER", "openrouter")
         target_provider = role_cfg.get("provider", default_prov)
         target_model = role_cfg.get("model", "")
@@ -150,21 +138,6 @@ class ProviderRegistry:
         if self.offline and self.mock_mode:
             target_provider = "mock"
             target_model = target_model or "mock-model"
-
-        # Resolve placeholder <set model id>
-        if not target_model or target_model == "<set model id>":
-            if target_provider.lower() == "openrouter":
-                target_model = "deepseek/deepseek-v4.1-flash"
-            elif target_provider.lower() == "siliconflow":
-                target_model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-            elif target_provider.lower() == "anthropic":
-                target_model = "claude-3-7-sonnet"
-            elif target_provider.lower() == "openai":
-                target_model = "gpt-4o"
-            elif target_provider.lower() == "gemini":
-                target_model = "gemini-2.5-pro"
-            elif target_provider.lower() == "deepseek":
-                target_model = "deepseek-chat"
 
         provider_inst = self.get_provider(target_provider)
         return provider_inst, target_model, thinking, max_tokens, content_classes

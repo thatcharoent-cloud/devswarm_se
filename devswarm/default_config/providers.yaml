@@ -1,5 +1,5 @@
 # config/providers.yaml
-# Provider registry and model catalog for the hybrid swarm.
+# Provider registry and model catalog for cloud inference.
 # API keys are read strictly from environment variables. Do NOT put raw keys here.
 
 providers:
@@ -58,7 +58,7 @@ providers:
       requests_per_minute: 60
 
 # Model catalog with capabilities and pricing ($ per 1M tokens)
-# Users replace placeholder model IDs (<set model id>) with their selected models.
+# Illustrative IDs, capabilities and prices only. Verify with the provider before live use.
 models:
   # Anthropic models
   "claude-3-7-sonnet":
@@ -327,42 +327,3 @@ models:
     pricing:
       input_per_million: 0.30
       output_per_million: 1.00
-
-  # Local Ollama models (Zero dollar cost)
-  "qwen2.5-coder:7b":
-    provider: "ollama"
-    context_window: 16384
-    capabilities:
-      tools: true
-      json_schema: true
-      thinking: false
-      web_search_native: false
-    pricing:
-      input_per_million: 0.0
-      output_per_million: 0.0
-
-  "qwen3.5:9b":
-    provider: "ollama"
-    context_window: 16384
-    capabilities:
-      tools: true
-      json_schema: true
-      thinking: false
-      web_search_native: false
-    pricing:
-      input_per_million: 0.0
-      output_per_million: 0.0
-
-  # Template placeholder for user configuration
-  "<set model id>":
-    provider: "openai"
-    context_window: 32768
-    capabilities:
-      tools: true
-      json_schema: true
-      thinking: false
-      web_search_native: false
-    pricing:
-      input_per_million: 2.00
-      output_per_million: 6.00
-

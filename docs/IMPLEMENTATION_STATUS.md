@@ -28,7 +28,11 @@ Inspected adapter HTTP fixtures, mock search, Docker argument/refusal tests and 
 
 ## Phase 1 — Configuration and documentation
 
-**IN_PROGRESS.** Depends on baseline. DS-010 inventory README, env, YAML pairs, CLI, registry and docs for AC-010/014. DS-011 validate provider types, bindings and packaged parity in config_loader, registry, main, orchestrator and tests for AC-012/013. DS-012 align README, architecture, runbook and metadata with verified commands and pilot limits for AC-011/014. Recheck help, links, diagnostics, malformed cases and pytest. Preserve legacy config file format. Phase 2 adds measured output.
+**COMPLETE · GO.** Baseline 58905da records the known CI failure. DS-010 inventory README, env, YAML pairs, CLI, registry and docs for AC-010/014. DS-011 validate provider types, bindings and packaged parity in config_loader, registry, main, orchestrator and tests for AC-012/013. DS-012 align README, architecture, runbook and metadata with verified commands and pilot limits for AC-011/014. Recheck help, links, diagnostics, malformed cases and pytest. Preserve legacy config file format. Phase 2 adds measured output.
+
+**Implementation and acceptance.** DS-010 COMPLETE, AC-010/014 PASS. Removed stale onboarding, retained historical models.yaml and documented unverified browser pilot. DS-011 COMPLETE, AC-012/013 PASS. Shared validation rejects unknown endpoints, roles, malformed YAML and mismatched models. Updated config and default_config pairs, .env.example, main.py, dev_orchestrator.py, platform/config_loader.py, providers/{doctor,registry,cost_estimator}.py. DS-012 COMPLETE, AC-011 PASS. README, pyproject, docs/{CONFIGURATION,ARCHITECTURE,OPERATIONS_RUNBOOK}.md reflect actual interfaces. tests/devswarm/test_configuration.py covers CLI, links and invalid inputs. Existing parity test covers all five pairs.
+
+**Verification and review.** Disposable snapshots included the ignored workflow explicitly until DS-030. First run 223 passed and one new README check failed before rewrite. After correction 224 passed in 26.55s. Review caught argparse overwriting leading --mock on doctor. Fixed with suppressed subparser default. Final `python -m pytest -q -rs` 224 passed in 27.38s, zero failed/skipped. `devswarm --help`, `devswarm config validate`, both placements of --mock with providers doctor, and `git diff --check` passed. No live service checks. Next DS-020.
 
 ## Queue
 
