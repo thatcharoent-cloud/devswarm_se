@@ -23,7 +23,12 @@ source .venv/bin/activate
 python -m pip install -e .
 devswarm config validate
 devswarm providers doctor --mock
+python -m devswarm.demo
 ```
+
+The [calculator walkthrough](examples/mock_quickstart/README.md) uses scripted responses and runs real pytest on reviewed fixture bytes from the candidate. It leaves main unchanged. For an optional human design pause add `--design` to the demo command.
+
+One macOS arm64 run took 1.83 seconds after installation. Its two tasks changed calc.py and test_calc.py (+10/−1). Three real tests passed on candidate `409c771712df`. The coordinator reported `merge-ready` for the example and left final acceptance pending. Times and revisions vary.
 
 Expect five resolved YAML paths and a catalog-only report. This does not validate any live model, key, price or service. A plain `--mock --offline` run uses simulated model responses and simulated command results. It cannot implement an arbitrary brief. `--offline` alone provides no inference. The former Ollama adapter is unsupported.
 

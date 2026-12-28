@@ -38,10 +38,22 @@ Inspected adapter HTTP fixtures, mock search, Docker argument/refusal tests and 
 
 | Phase | IDs | Status | Dependency and next decision |
 |---|---|---|---|
-| 2 | DS-020, DS-021, DS-022 | NOT_STARTED | 1, disposable mock walkthrough |
+| 2 | DS-020, DS-021, DS-022 | COMPLETE | 1, disposable mock walkthrough |
 | 3 | DS-030, DS-031, DS-032 | NOT_STARTED | 2, workflow and clean build |
 | 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | NOT_STARTED | 3, safety audit and regressions |
 | 5 | DS-050, DS-051, DS-052 | NOT_STARTED | reporting route needs owner |
 | 6 | DS-060, DS-061, DS-062 | NOT_STARTED | 1–5, version needs owner |
 | 7 | DS-070, DS-071, DS-072 | NOT_STARTED | 6, owner review and genuine evidence |
 | 8 | Presets, evidence export, PR integration, evaluation, stacks, dashboard | DEFERRED | 7, feedback and explicit owner decision per proposal |
+
+## Phase 2 — Reproducible first run
+
+**COMPLETE · GO.** Phase 1 at 0b870a8 verified. DS-020 reuse the real coordinator and mock clients in devswarm/demo.py, with a small packaged calculator derived from the toy scenario. DS-021 isolate Git identity and state, verify exact candidate contents and exercise optional design pause/resume plus explicit final decision. DS-022 document and time a clean walkthrough in README and examples/mock_quickstart. AC-020–024 require actual diff, no network with dummy keys, blocked failures and independent checks. Test in tests/devswarm/test_demo.py. Never execute arbitrary candidate code on host. Only reviewed fixture bytes qualify for independent local tests. Owner selected 0.3.0rc1 subject to uniqueness. Private reporting route pending.
+
+**Implementation and acceptance.** DS-020 AC-020 PASS. devswarm/demo.py uses MockLLM, MockProvider, MockSandbox, coordinator and real Git, with standalone fixture literals derived from tests/fixtures/toy_repo. DS-021 AC-021/022/023 PASS. tests/devswarm/test_demo.py repeats with fake credentials and socket, DNS, HTTP and research tripwires. Independent test failure blocks readiness and approval. Optional architecture pause checks both refusal and a test-only approval via CLI. Lightweight default omits PM/QA. No demo auto-merge. DS-022 AC-024 PASS. README and examples/mock_quickstart/{README,goal}.md give commands. devswarm/pr.py and providers/registry.py identify mock telemetry.
+
+**Review and remediation.** Initial design test failed (3 passed, 1 failed) because reconciliation added pytest support files. Included both in baseline and retained exact tree check. Real pytest now runs inside final gate on byte-checked blobs in a separate temporary directory. Mock command execution and scripted reviewer prove no live correctness. Rejected inherited custom E2E commands. Ruff passed for demo and its tests.
+
+**Verification.** Disposable source snapshot and fresh venv, offline wheel directory, `python -m pip install -e .`, `devswarm config validate`, `devswarm providers doctor --mock`, outside checkout `time python -m devswarm.demo`, then `devswarm status RUN_ID`, `git -C calculator diff --stat main...swarm/RUN_ID`, read PR.md, READINESS.json and acceptance.txt. 1.829s for 409c771712df and 1.905s after label corrections for 93b36b7c3170. Two done tasks, two changed files (+10/−1), three real tests passed each, main unchanged. Latest local evidence under `/private/tmp/devswarm-demo-i61ooz8p/.swarm/runs/run_20261228T060613Z/{PR.md,READINESS.json,acceptance.txt}` is ephemeral. Run from scratch to regenerate.
+
+Full `python -m pytest -q -rs` runs including local workflow passed 228/228 in 34.02s and 33.53s with no failures/skips. Next DS-030.

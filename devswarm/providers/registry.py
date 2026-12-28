@@ -137,7 +137,7 @@ class ProviderRegistry:
 
         if self.offline and self.mock_mode:
             target_provider = "mock"
-            target_model = target_model or "mock-model"
+            target_model = "mock-model"
 
         provider_inst = self.get_provider(target_provider)
         return provider_inst, target_model, thinking, max_tokens, content_classes
