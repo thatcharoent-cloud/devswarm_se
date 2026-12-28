@@ -235,6 +235,8 @@ def run_staging_smoke_and_rollback(
 
     provenance = json.loads(prov_file.read_text(encoding="utf-8"))
     live_digest = sha256_file(art)
+    if provenance.get("security_scan", {}).get("passed") is not True:
+        raise ReleaseGateError("Staging requires successful security evidence")
     if live_digest != provenance.get("artifact_digest"):
         raise ReleaseGateError(
             f"Artifact digest mismatch before staging deploy: live={live_digest}, provenance={provenance.get('artifact_digest')}"
@@ -243,6 +245,8 @@ def run_staging_smoke_and_rollback(
     out = Path(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     work_root = Path(staging_root).resolve() if staging_root else Path(tempfile.mkdtemp(prefix="devswarm_staging_"))
+    if work_root.exists() and any(work_root.iterdir()):
+        raise ReleaseGateError("Staging requires a fresh, empty directory")
     work_root.mkdir(parents=True, exist_ok=True)
 
     prev_slot = work_root / "releases" / "previous"
@@ -338,11 +342,16 @@ def promote_release(
 
     digest = prov.get("artifact_digest", "")
     commit_sha = prov.get("commit_sha", "")
-    if not digest or not commit_sha:
+    if not digest or not commit_sha or commit_sha == "unknown":
         raise ReleaseGateError("Provenance missing artifact_digest or commit_sha.")
 
     art_path = Path(prov.get("artifact_path", ""))
-    if art_path.is_file() and sha256_file(art_path) != digest:
+    if not art_path.is_file():
+        raise ReleaseGateError("Missing release artifact")
+    sbom = Path(prov.get("sbom_path", ""))
+    if not sbom.is_file() or sha256_file(sbom) != prov.get("sbom_digest"):
+        raise ReleaseGateError("Missing SBOM or digest mismatch")
+    if sha256_file(art_path) != digest:
         raise ReleaseGateError("Artifact digest changed since provenance generation.")
 
     if not prov.get("security_scan", {}).get("passed", False):

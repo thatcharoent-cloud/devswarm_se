@@ -104,6 +104,9 @@ def validate_bindings(config: dict, role_config: dict) -> list[str]:
         if not isinstance(entry, dict):
             errors.append(f"roles.yaml: role {role} must be a mapping")
             continue
+        budget = entry.get("budget_usd", 0)
+        if type(budget) not in (float, int) or not math.isfinite(budget) or budget < 0:
+            errors.append(f"roles.yaml: invalid budget_usd for {role}")
         provider, model = entry.get("provider"), entry.get("model")
         if not isinstance(provider, str) or provider not in providers:
             errors.append(f"roles.yaml: role {role} references missing or unknown provider")

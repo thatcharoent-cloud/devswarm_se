@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,9 @@ from pathlib import Path
 from devswarm.approval import ApprovalManager
 from devswarm.dev_orchestrator import DevOrchestrator
 from devswarm.llm.mock_llm import MockLLM
-from devswarm.platform.guards import KillSwitch
+from devswarm.platform.budget import BudgetExceededError
+from devswarm.platform.events import redact_secrets
+from devswarm.platform.guards import KillSwitch, KillSwitchTriggered
 from devswarm.platform.sandbox import DockerSandbox, MockSandbox
 
 try:
@@ -105,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Subcommand: confirm-cloud (sanctioned explicit acknowledgment)
     sub_ack = subparsers.add_parser("confirm-cloud", help="Explicitly confirm outbound cloud provider usage for this repository.")
     sub_ack.add_argument("--provider", default=os.getenv("ORCHESTRATOR_PROVIDER", "openrouter"), help="Provider name.")
-    sub_ack.add_argument("--model", default=os.getenv("ORCHESTRATOR_MODEL", ""), help="Model identifier.")
+    sub_ack.add_argument("--model", default="", help="Model identifier.")
     sub_ack.add_argument("--swarm-dir", default=".swarm", help="Swarm state directory.")
 
     # Subcommand: release (provenance, stage-and-rollback, promote)
@@ -134,6 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub_prov = subparsers.add_parser("providers", help="Diagnose and check configured LLM providers.")
     sub_prov.add_argument("action", nargs="?", default="doctor", choices=["doctor"], help="Provider action (default: doctor).")
     sub_prov.add_argument("--mock", action="store_true", default=argparse.SUPPRESS, help="Run provider doctor in mock/dry-run mode without live calls.")
+
+    sub_prov.add_argument("--live", action="store_true", help="Explicitly authorize billable diagnostics on confirmed providers.")
 
     # Subcommand: cost-estimate
     sub_cost = subparsers.add_parser("cost-estimate", help="Estimate cloud dollar costs for configured models before run.")
@@ -165,7 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offline", action="store_true", default=False, help="Block outbound cloud calls (use with --mock for dry runs).")
     p.add_argument("--cloud-sees-code", action="store_true", default=False, help="Allow sending code diffs/source to cloud roles.")
     p.add_argument("--log-payloads", action="store_true", default=False, help="Log full text payloads in outbound audit log.")
-    p.add_argument("--auto-approve-design", action="store_true", default=False, help="Automatically approve Gate 2 for low-risk runs.")
+    p.add_argument("--auto-approve-design", action="store_true", default=False, help="Retired flag. Human design approval is required.")
     p.add_argument("--waive-ac", action="append", default=[], help="Acceptance Criterion ID to waive (e.g. --waive-ac AC-3).")
     p.add_argument(
         "--escalate-to-cloud", action="store_true", default=False,
@@ -179,6 +184,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def async_main(args: argparse.Namespace) -> int:
     """Main asynchronous execution router."""
+    for identifier in (args.resume, getattr(args, "run_id_arg", None), getattr(args, "run_id", None)):
+        if identifier and (not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", identifier)
+                           or ".." in identifier or (Path(".swarm/runs") / identifier).is_symlink()):
+            print("Invalid run ID", file=sys.stderr)
+            return 1
+    if args.auto_approve_design:
+        print("Automatic design approval is disabled. Use approve-design after review.", file=sys.stderr)
+        return 1
     # 1. Handle Subcommands
     if args.subcommand == "prepare-image":
         print(f"📦 Preparing Docker Sandbox Image: {args.sandbox_image}")
@@ -273,7 +286,23 @@ async def async_main(args: argparse.Namespace) -> int:
         if args.offline and not is_mock:
             print("Use providers doctor --mock for offline diagnostics.", file=sys.stderr)
             return 1
+        if not is_mock and not args.live:
+            print("Use providers doctor --mock. Billable diagnostics require --live and provider consent.", file=sys.stderr)
+            return 1
         reg = ProviderRegistry(mock_mode=is_mock)
+        if not is_mock:
+            from devswarm.platform.outbound_filter import (
+                CloudConfirmationRequiredError,
+                OutboundFilter,
+            )
+
+            policy = OutboundFilter()
+            try:
+                for binding in reg.roles_config.values():
+                    policy.check_cloud_acknowledgment(binding["provider"], binding["model"], "doctor", [])
+            except CloudConfirmationRequiredError as exc:
+                print(exc, file=sys.stderr)
+                return 1
         doc = ProvidersDoctor(registry=reg)
         report_md = await doc.run_diagnostics(skip_live_calls=is_mock)
         print(report_md)
@@ -405,6 +434,7 @@ async def async_main(args: argparse.Namespace) -> int:
 
     if args.subcommand in ("approve-spec", "approve-design"):
         import json
+
         from devswarm.pipeline import PipelineController
         from devswarm.platform.events import EventLog
         swarm_runs = Path(".swarm/runs")
@@ -476,7 +506,7 @@ async def async_main(args: argparse.Namespace) -> int:
         return 1
     print("DevSwarm starting in " + ("mock mode (simulated commands)" if args.mock else "cloud mode"))
     print(f"    Repository: {args.repo}")
-    print(f"    Goal      : {goal or f'(Resuming run: {args.resume})'}")
+    print(f"    Goal      : {redact_secrets(goal) or f'(Resuming run: {args.resume})'}")
 
     client = MockLLM() if args.mock else None
     sandbox = MockSandbox() if args.mock else DockerSandbox(
@@ -513,6 +543,9 @@ def main() -> None:
         sys.exit(asyncio.run(async_main(args)))
     except ValueError as exc:
         print(f"Invalid input: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except (KillSwitchTriggered, BudgetExceededError) as exc:
+        print(f"Run stopped: {exc}", file=sys.stderr)
         sys.exit(1)
     except KeyboardInterrupt:
         print("\n🛑 Swarm interrupted by user (Ctrl-C). State preserved.", file=sys.stderr)

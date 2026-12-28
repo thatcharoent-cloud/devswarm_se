@@ -39,10 +39,10 @@ Inspected adapter HTTP fixtures, mock search, Docker argument/refusal tests and 
 | Phase | IDs | Status | Dependency and next decision |
 |---|---|---|---|
 | 2 | DS-020, DS-021, DS-022 | COMPLETE | 1, disposable mock walkthrough |
-| 3 | DS-030, DS-031, DS-032 | NOT_STARTED | 2, workflow and clean build |
-| 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | NOT_STARTED | 3, safety audit and regressions |
-| 5 | DS-050, DS-051, DS-052 | NOT_STARTED | reporting route needs owner |
-| 6 | DS-060, DS-061, DS-062 | NOT_STARTED | 1–5, version needs owner |
+| 3 | DS-030, DS-031, DS-032 | COMPLETE | 2, workflow and clean build |
+| 4 | DS-040, DS-041, DS-042, DS-043, DS-044, DS-045, DS-046, DS-047, DS-048, DS-049 | IN_PROGRESS | 3, safety audit and regressions |
+| 5 | DS-050, DS-051, DS-052 | NOT_STARTED | 4, owner approved project contact |
+| 6 | DS-060, DS-061, DS-062 | NOT_STARTED | 1–5, 0.3.0rc1 approved subject to uniqueness |
 | 7 | DS-070, DS-071, DS-072 | NOT_STARTED | 6, owner review and genuine evidence |
 | 8 | Presets, evidence export, PR integration, evaluation, stacks, dashboard | DEFERRED | 7, feedback and explicit owner decision per proposal |
 
@@ -60,4 +60,29 @@ Full `python -m pytest -q -rs` runs including local workflow passed 228/228 in 3
 
 ## Phase 3 — CI and distribution
 
-**IN_PROGRESS.** Phase 2 at 71ff6c9 verified. DS-030 adapt the ignored workflow, remove .gitignore exclusion, pin read-only actions and lint with a baseline, fix agents/loop.py name resolution, and test CI structure (AC-030/031). DS-031 verify wheel and sdist metadata, file inventory, hashes, independent installation and demo in scripts and release tests (AC-032/033). DS-032 archive only distribution and check evidence, correct version metadata and describe actual staging limits in runbook (AC-034). No hosted run or publication authorized. Risks include accidental reliance on editable installs, leaking workspace files and mistaking the same-wheel rollback drill for a production rollback.
+**COMPLETE · GO locally.** Phase 2 at 71ff6c9 verified. DS-030 adapt the ignored workflow, remove .gitignore exclusion, pin read-only actions and lint with a baseline, fix agents/loop.py name resolution, and test CI structure (AC-030/031). DS-031 verify wheel and sdist metadata, file inventory, hashes, independent installation and demo in scripts and release tests (AC-032/033). DS-032 archive only distribution and check evidence, correct version metadata and describe actual staging limits in runbook (AC-034). No hosted run or publication authorized. Risks include accidental reliance on editable installs, leaking workspace files and mistaking the same-wheel rollback drill for a production rollback.
+
+**Verification on 2038cd889b979019cb1329cdead0a8145ef606be.** Clean local clone, temporary HOME, no-index venv, Python 3.13.7. DS-030 AC-030 PASS. actionlint v1.7.12 validated .github/workflows/ci.yml. Checked [runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and pinned [checkout](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1), [setup-python](https://github.com/actions/setup-python/commit/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0), [upload-artifact](https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9) against upstream. Read-only job, two Python versions, no keys. AC-031 hosted execution NOT VERIFIED pending authorized push. Initial snapshot pytest passed 230 in 34.58s. Added worktree discovery and release workflow tests. Removed a duplicate shadowed test, kept its cleanup assertion. scripts/check_lint.py found 421 historical findings, zero new versus scripts/ruff-baseline.txt, a subset of the baseline. Fixed undefined subprocess, moved Git calls off the async loop, cleaned imports in affected providers and platform modules.
+
+DS-031 AC-032/033 PASS. Ran [runbook](OPERATIONS_RUNBOOK.md) commands for pip check, config validation, mock doctor, compileall, build, strict twine, scripts/check_dist.py, shasum and scripts/smoke_wheel.py. Version 0.2.0 wheel (69 files) and sdist (74) passed inventory including MIT license, metadata and tracked source parity. No private state found. SHA-256 wheel ab624703666377339cf5772f32c017699017f5352c916a0da48467060034f7c6, sdist 91bd86a52129beefd4764fee4b6ec9cb4a5a3c0f70961dfa2f73ed54576af665. Wheel in another venv ran help, config, mock doctor and demo with 3 independent passes. Review found deprecated license metadata and inconsistent versions. Updated pyproject, README, devswarm/__init__.py and platform/release.py to use SPDX and actual package metadata.
+
+DS-032 AC-034 PASS. Runbook release commands verified local provenance, SBOM and staging with a 0.5554s same-wheel rollback drill and awaiting-authorization record only. No distinct prior release tested. Local checksums identify this build only. No byte-identical rebuild guarantee.
+
+AC-031 local PASS. `python -m pytest -q -rs --junitxml=results.xml` 230 passed, 0 failed or skipped in 30.84s. git diff --check clean. Next DS-040.
+
+## Phase 4 — Safety and correctness evidence
+
+**IN_PROGRESS.** Depends on 2038cd8. Review found wildcard code consent, provider-name exceptions, empty acknowledgments, research before consent, unprotected QA edits, missing task checkpoints and permissive dashboard requests. Test plan below uses only isolated fixtures.
+
+| Task | Implementation and acceptance test |
+|---|---|
+| DS-040 | outbound_filter, main, orchestrator, self_healing. Deny unauthorized routing and research even with keys. |
+| DS-041 | fs_tools, pipeline, worktrees. Reject protected paths and escapes, preserve Docker refusal. |
+| DS-042 | pipeline, readiness, approval. Require artifact-bound human decisions and explicit risk. |
+| DS-043 | gates, traceability and coordinator. Block changed QA checks and missing required evidence. |
+| DS-044 | worktrees, queue and coordinator. Check stale branches, timeouts, bounded attempts, interrupted resume. |
+| DS-045 | plan, review, approval and integration. Negative plan, verdict and merge tests. |
+| DS-046 | dashboard. Preserve escaping, reject unsafe writes, restrict binding. |
+| DS-047 | events and outbound_filter. Verify redaction including nested arguments, no raw default payload. |
+| DS-048 | platform/release and disposable staging tests. Require digest, actual artifacts and approval boundaries. |
+| DS-049 | demo, E2E checks and README. Run independent fixture checks. No live pilot claim. |

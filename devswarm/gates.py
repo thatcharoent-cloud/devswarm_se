@@ -24,6 +24,7 @@ import ast
 import fnmatch
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -31,11 +32,12 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+
 import yaml
 
 from devswarm.platform.config_loader import resolve_config_path
 from devswarm.platform.events import SECRET_PATTERNS, redact_secrets, truncate_output
-from devswarm.platform.sandbox import Sandbox, CommandResult
+from devswarm.platform.sandbox import CommandResult, Sandbox
 
 logger = logging.getLogger(__name__)
 
@@ -360,13 +362,20 @@ class GateRunner:
                     is_cumulative_final = not modified_files and not test_scope
                     has_test_file_changes = any(
                         Path(f).name.startswith("test_") or Path(f).name.endswith("_test.py")
-                        for f in modified_files
+                        for f in modified_files or []
                     )
                     if not test_files and not is_cumulative_final and not test_scope and not has_test_file_changes:
                         passed = True
 
                 stderr_text = redact_secrets(res_cmd.stderr)
-                if gate_name == "test" and res_cmd.exit_code == 5 and not passed:
+                if is_e2e and required and passed and not re.search(
+                    r"\b[1-9]\d* passed\b|::\S+\s+PASSED\b|^PASSED\s+\S+::",
+                    res_cmd.stdout + "\n" + res_cmd.stderr, re.MULTILINE,
+                ):
+                    passed = False
+                    error_msg = "Required end-to-end gate has no passing test evidence"
+                    stderr_text = error_msg
+                elif gate_name == "test" and res_cmd.exit_code == 5 and not passed:
                     error_msg = "Pytest collected 0 tests (exit code 5); acceptance tests are missing or uncollectable."
                 else:
                     error_msg = None if passed else f"Command '{cmd}' failed with exit code {res_cmd.exit_code}"

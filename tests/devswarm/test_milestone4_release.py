@@ -149,6 +149,29 @@ def test_release_provenance_staging_rollback_promotion_and_negative_gates(tmp_pa
     assert promo["promotion_status"] == "staged_verified_awaiting_prod_auth"
     assert promo["live_production_authorized"] is False
 
+    def repeat_promotion():
+        return promote_release(
+            provenance_path=rel_dir / "provenance.json", staging_path=rel_dir / "staging_record.json",
+            rollback_path=rel_dir / "rollback_drill.json", owner="fixture", slo_targets=slo,
+            incident_workflow_ref="fixture", output_dir=rel_dir,
+        )
+
+    sbom = Path(prov["sbom_path"])
+    original = sbom.read_bytes()
+    sbom.write_text("{}")
+    with pytest.raises(ReleaseGateError, match="SBOM"):
+        repeat_promotion()
+    sbom.write_bytes(original)
+    backup = wheel_path.rename(tmp_path / "fixture.whl")
+    with pytest.raises(ReleaseGateError, match="Missing release artifact"):
+        repeat_promotion()
+    backup.rename(wheel_path)
+    with pytest.raises(ReleaseGateError, match="empty directory"):
+        run_staging_smoke_and_rollback(
+            artifact_path=wheel_path, provenance_path=rel_dir / "provenance.json",
+            staging_root=staging_dir, output_dir=rel_dir,
+        )
+
     # 7. Negative check: modifying artifact invalidates provenance digest
     with open(wheel_path, "ab") as wf:
         wf.write(b"tamper")

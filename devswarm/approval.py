@@ -92,7 +92,10 @@ class ApprovalManager:
                 "Complete verification and quality gates before approval."
             )
 
-        effective_risk = risk_decision or (recorded.risk_decision if recorded.risk_decision == "accepted" else "")
+        if (recorded.run_id != target_id or recorded.integration_branch != f"swarm/{target_id}"
+                or not recorded.policy_version):
+            raise ApprovalError("Missing or inconsistent verification identity")
+        effective_risk = risk_decision
         return evaluate_run_readiness(
             run_id=target_id,
             run_dir=run_dir,
@@ -178,7 +181,6 @@ class ApprovalManager:
         if status_check.stdout.strip():
             lines = [ln for ln in status_check.stdout.splitlines() if ln.strip()]
             non_transient: list[str] = []
-            transient_paths: list[str] = []
             for ln in lines:
                 code = ln[:2]
                 rel = ln[3:].strip()
@@ -192,14 +194,8 @@ class ApprovalManager:
                         or rel.endswith(".DS_Store")
                     )
                 )
-                if is_transient:
-                    transient_paths.append(rel)
-                else:
+                if not is_transient:
                     non_transient.append(ln)
-
-            if transient_paths:
-                for tp in transient_paths:
-                    git_cmd(["clean", "-fd", "--", tp])
 
             if non_transient:
                 if not force:
@@ -221,7 +217,10 @@ class ApprovalManager:
 
         # 3. Merge integration branch into default branch with merge commit
         merge_msg = f"Merge swarm pull request [{target_id}]: {goal}"
-        merge_res = git_cmd(["merge", "--no-ff", integration_branch, "-m", merge_msg])
+        if (resolve_git_sha(repo_dir, "HEAD") != readiness.base_sha
+                or resolve_git_sha(repo_dir, integration_branch) != readiness.candidate_sha):
+            raise ApprovalError("Branch moved during approval. Re-verify the candidate.")
+        merge_res = git_cmd(["merge", "--no-ff", readiness.candidate_sha, "-m", merge_msg])
         if merge_res.returncode != 0:
             # Abort merge on conflict
             git_cmd(["merge", "--abort"])

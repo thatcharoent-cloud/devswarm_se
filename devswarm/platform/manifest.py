@@ -151,7 +151,7 @@ def build_manifest(
 
     return RunManifest(
         run_id=run_id,
-        goal=goal,
+        goal=redact_secrets(goal),
         target_repo=str(repo),
         target_commit=commit,
         model=model,

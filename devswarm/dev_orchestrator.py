@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -51,7 +52,7 @@ from devswarm.llm.types import ChatResponse as OllamaChatResponse
 from devswarm.platform.artifacts import ArtifactStore
 from devswarm.platform.budget import SwarmBudget, BudgetExceededError
 from devswarm.platform.config_loader import resolve_config_path
-from devswarm.platform.events import EventLog, SwarmEvent
+from devswarm.platform.events import EventLog, SwarmEvent, redact_secrets
 from devswarm.platform.guards import (
     KillSwitch,
     KillSwitchTriggered,
@@ -132,7 +133,7 @@ class DevOrchestrator:
         roles: list[str] | set[str] | str | None = None,
     ) -> None:
         self.repo_path = Path(repo_path).resolve()
-        self.goal = goal
+        self.goal = redact_secrets(goal)
         self.interactive = interactive
         self.question_prompter = question_prompter
         self.swarm_dir = Path(swarm_dir).resolve()
@@ -184,29 +185,36 @@ class DevOrchestrator:
         self._initial_base_commit = ""
         manifest_snapshot: dict[str, Any] = {}
         if resume_run_id:
+            if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", resume_run_id) or ".." in resume_run_id:
+                raise ValueError("Invalid resume run ID")
             self.run_id = resume_run_id
             self.run_dir = self.swarm_dir / "runs" / self.run_id
             manifest_file = self.run_dir / "manifest.json"
-            if manifest_file.exists():
-                try:
-                    m_data = json.loads(manifest_file.read_text(encoding="utf-8"))
-                    manifest_snapshot = m_data.get("config_snapshot") or {}
-                    if not self.goal:
-                        self.goal = m_data.get("goal", "")
-                    if "target_repo" in m_data and (not repo_path or str(repo_path) == "." or Path(repo_path).resolve() == Path(".").resolve()):
-                        self.repo_path = Path(m_data["target_repo"]).resolve()
-                    if "model" in m_data and not os.getenv("ORCHESTRATOR_MODEL"):
-                        self.model = m_data["model"]
-                    if m_data.get("target_commit") and m_data["target_commit"] != "unknown":
-                        self._initial_base_commit = m_data["target_commit"]
-                    if not os.getenv("MAX_FILES_PER_TASK") and "max_files_per_task" in manifest_snapshot:
-                        self.max_files_per_task = int(manifest_snapshot["max_files_per_task"])
-                    if not os.getenv("UNLOAD_MODEL_EVERY_N_TASKS") and "unload_every_n_tasks" in manifest_snapshot:
-                        self.unload_every_n_tasks = int(manifest_snapshot["unload_every_n_tasks"])
-                except Exception:
-                    pass
+            if not manifest_file.is_file() or manifest_file.resolve() != manifest_file:
+                raise ValueError("Missing or unsafe resume manifest")
+            try:
+                m_data = json.loads(manifest_file.read_text(encoding="utf-8"))
+                manifest_snapshot = m_data.get("config_snapshot") or {}
+                if not isinstance(manifest_snapshot, dict) or not m_data.get("target_repo"):
+                    raise ValueError("Incomplete manifest")
+                if not self.goal:
+                    self.goal = m_data.get("goal", "")
+                if "target_repo" in m_data and (not repo_path or str(repo_path) == "." or Path(repo_path).resolve() == Path(".").resolve()):
+                    self.repo_path = Path(m_data["target_repo"]).resolve()
+                if "model" in m_data and not os.getenv("ORCHESTRATOR_MODEL"):
+                    self.model = m_data["model"]
+                if m_data.get("target_commit") and m_data["target_commit"] != "unknown":
+                    self._initial_base_commit = m_data["target_commit"]
+                if not os.getenv("MAX_FILES_PER_TASK") and "max_files_per_task" in manifest_snapshot:
+                    self.max_files_per_task = int(manifest_snapshot["max_files_per_task"])
+                if not os.getenv("UNLOAD_MODEL_EVERY_N_TASKS") and "unload_every_n_tasks" in manifest_snapshot:
+                    self.unload_every_n_tasks = int(manifest_snapshot["unload_every_n_tasks"])
+            except (OSError, ValueError, AttributeError, TypeError) as exc:
+                raise ValueError("Invalid resume manifest") from exc
+            if self.repo_path != Path(m_data["target_repo"]).resolve():
+                raise ValueError("Resume target does not match original repository")
         else:
-            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             self.run_id = f"run_{ts}"
             self.run_dir = self.swarm_dir / "runs" / self.run_id
 
@@ -216,6 +224,7 @@ class DevOrchestrator:
         else:
             self.enabled_roles = self._determine_enabled_roles()
 
+        self._resume_snapshot = manifest_snapshot
         self.run_dir.mkdir(parents=True, exist_ok=True)
 
         # Platform components
@@ -308,7 +317,8 @@ class DevOrchestrator:
         self._merge_lock = asyncio.Lock()
         self._role_token_totals: dict[str, dict[str, int]] = {}
         self.traceability: TraceabilityMatrix | None = None
-        if self.offline:
+        research_opt_in = os.getenv("DEVSWARM_ALLOW_RESEARCH", "").lower() in {"1", "yes", "true"}
+        if self.offline or not research_opt_in or not self.cloud_sees_code:
             self.research_manager: ResearchManager | None = None
         else:
             search_backend = create_search_backend("fake" if self.mock_mode else None)
@@ -320,7 +330,7 @@ class DevOrchestrator:
             )
 
     def _load_yaml(self, path: str | Path) -> dict[str, Any]:
-        p = resolve_config_path(path, repo_path=self.repo_path)
+        p = resolve_config_path(path)
         if not p.exists():
             return {}
         try:
@@ -597,6 +607,9 @@ class DevOrchestrator:
         """Execute the full devswarm workflow: clarify, plan, schedule, and merge."""
         try:
             return await self._execute_run_inner()
+        except (KillSwitchTriggered, BudgetExceededError) as exc:
+            self.event_log.emit("run_stopped", args={"reason": str(exc)})
+            raise
         except SecurityPolicyViolationError as exc:
             logger.error("Outbound security policy blocked execution: %s", exc)
             self.event_log.emit("run_failed", args={"error": str(exc)})
@@ -611,6 +624,16 @@ class DevOrchestrator:
     async def _execute_run_inner(self) -> int:
         self.kill_switch.check()
 
+        if self.resume_run_id:
+            snapshot = self._resume_snapshot
+            protected_roles = set(snapshot.get("enabled_roles", [])) & {"pm", "architect", "qa", "reviewer"}
+            if not protected_roles.issubset(self.enabled_roles):
+                raise ValueError("Cannot remove planning, QA or review roles on resume")
+            if (snapshot.get("offline") and not self.offline) or (
+                snapshot.get("mock_mode") and not (self.mock_mode or isinstance(self.client, MockLLM))
+            ):
+                raise ValueError("Resume requires the original --mock --offline settings")
+
         # 1. Initialize manifest (preserve original target_commit when resuming)
         manifest = build_manifest(
             run_id=self.run_id,
@@ -621,7 +644,9 @@ class DevOrchestrator:
             config_snapshot={
                 "max_files_per_task": self.max_files_per_task,
                 "unload_every_n_tasks": self.unload_every_n_tasks,
-                "enabled_roles": list(self.enabled_roles),
+                "enabled_roles": sorted(self.enabled_roles),
+                "offline": self.offline,
+                "mock_mode": self.mock_mode or isinstance(self.client, MockLLM),
             },
         )
         if self._initial_base_commit:
@@ -655,7 +680,7 @@ class DevOrchestrator:
             self.event_log.emit("run_failed", args={"error": str(exc)})
             return 1
 
-        # 3. Hybrid Pre-Implementation Pipeline (PM -> Gate 1 -> Architect -> Gate 2 -> QA Test-First)
+        # 3. Pre-Implementation Pipeline (PM -> Gate 1 -> Architect -> Gate 2 -> QA Test-First)
         pipeline_ctrl = PipelineController(
             run_id=self.run_id,
             repo_path=self.repo_path,
@@ -715,6 +740,7 @@ class DevOrchestrator:
                     provider=qa_prov,
                     model=qa_model,
                 )
+                self.worktrees.frozen_tests = {tf.path: tf.content for tf in pipeline_ctrl.test_suite.test_files}
                 self.worktrees.commit_integration_changes("Add QA test-first suite")
 
         except GatePausedException as exc:
@@ -862,9 +888,9 @@ class DevOrchestrator:
         self.event_log.emit("task_running", task_id=current_task.id, role=current_task.role)
 
         # Create isolated worktree for task
-        session = self.worktrees.create_task_worktree(current_task.id)
-
+        session = None
         try:
+            session = self.worktrees.create_task_worktree(current_task.id, require_clean_base=True)
             task_res = await self._execute_task_work(current_task, session)
 
             if not task_res.success:
@@ -1124,7 +1150,8 @@ class DevOrchestrator:
             self.task_queue.set_state(current_task.id, TaskState.FAILED, error=str(exc))
             return type("TaskFail", (), {"success": False, "error": str(exc)})()
         finally:
-            self.worktrees.remove_worktree(current_task.id)
+            if session is not None:
+                self.worktrees.remove_worktree(current_task.id)
             self.budget.release(current_task.id)
 
             # Memory Safety: UNLOAD_MODEL_EVERY_N_TASKS
@@ -1134,6 +1161,20 @@ class DevOrchestrator:
                 if hasattr(self.client, "unload_model"):
                     await self.client.unload_model(self.model)
                 self.tasks_since_last_unload = 0
+
+    async def _candidate_checks(self) -> tuple[str, GateSuiteResult]:
+        """Bind cumulative gate evidence to the checked-out, unchanged integration commit."""
+        sha = resolve_git_sha(self.repo_path, self.worktrees.integration_branch)
+        result = await self.gate_runner.run_suite(worktree_dir=self.repo_path, modified_files=[])
+        if (not sha or resolve_git_sha(self.repo_path, "HEAD") != sha
+                or self.worktrees.get_changed_files()):
+            return sha, GateSuiteResult(passed=False, summary="Candidate changed during verification")
+        for path, content in self.worktrees.frozen_tests.items():
+            file = self.repo_path / path
+            if (not file.is_file() or file.resolve() != file
+                    or file.read_bytes() != content.encode("utf-8")):
+                return sha, GateSuiteResult(passed=False, summary=f"Missing or changed frozen QA test: {path}")
+        return sha, result
 
     async def _finalize_run(self) -> int:
         """Evaluate final integration state, run senior reviewer, and generate PR."""
@@ -1186,10 +1227,7 @@ class DevOrchestrator:
             return 1
 
         # Run cumulative quality gates FIRST so Peer Reviewer evaluates verified test/lint/security evidence
-        cum_gate_res = await self.gate_runner.run_suite(
-            worktree_dir=self.repo_path,
-            modified_files=[],
-        )
+        candidate_sha, cum_gate_res = await self._candidate_checks()
 
         # Generate Senior Peer Review (Parallel Finders + Skeptic Verifier) with bounded convergence loop
         rev_prov, rev_model, _, _, _ = self.provider_registry.get_role_binding("reviewer")
@@ -1293,10 +1331,7 @@ class DevOrchestrator:
 
             all_tasks = self.task_queue.get_all_tasks()
             task_summaries = [t.to_dict() for t in all_tasks]
-            cum_gate_res = await self.gate_runner.run_suite(
-                worktree_dir=self.repo_path,
-                modified_files=[],
-            )
+            candidate_sha, cum_gate_res = await self._candidate_checks()
             review_round += 1
             review_report = await reviewer.review_run(
                 goal=self.goal,
@@ -1381,7 +1416,6 @@ class DevOrchestrator:
             ]
 
         base_sha = self.worktrees.base_commit or resolve_git_sha(self.repo_path, "main")
-        candidate_sha = resolve_git_sha(self.repo_path, self.worktrees.integration_branch)
         readiness = evaluate_run_readiness(
             run_id=self.run_id,
             run_dir=self.run_dir,
@@ -1778,12 +1812,11 @@ class DevOrchestrator:
             )
 
         task_branch = f"swarm-task/{self.run_id}/{task_id}"
-        rc, _, _ = self.worktrees._run_git(["rev-parse", "--verify", task_branch], check=False)
-        merge_sha = ""
-        if rc == 0:
-            self.worktrees.setup_integration_branch(allow_dirty_on_resume=True)
-            merge_sha = self.worktrees.merge_task_branch(task_id)
-            self.task_queue.record_checkpoint(task_id, merge_sha=merge_sha)
+        if not task.commit_sha or resolve_git_sha(self.repo_path, task_branch) != task.commit_sha:
+            raise OrchestratorError("Missing or stale task checkpoint. Re-verify before approval.")
+        self.worktrees.setup_integration_branch()
+        merge_sha = self.worktrees.merge_task_branch(task_id)
+        self.task_queue.record_checkpoint(task_id, merge_sha=merge_sha)
 
         self.task_queue.set_state(
             task_id,

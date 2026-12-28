@@ -203,6 +203,9 @@ def test_pipeline_qa_stage_repairs_incomplete_ac_mapping(tmp_path: Path) -> None
         async def health_check(self):
             return True
 
+    # Script baseline failure explicitly. Runtime must never invent a RED result.
+    ctrl.sandbox.add_result(stdout="2 tests collected")
+    ctrl.sandbox.add_result(exit_code=1, stdout="FAILED tests/test_behavior.py AssertionError")
     prov = FakeQAProvider()
     suite = asyncio.run(ctrl.run_qa_test_first_stage(prov, "claude-test"))
     assert prov.calls == 2

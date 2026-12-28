@@ -222,16 +222,6 @@ class CloudEscalationHandler:
 
         # 1. Estimate and reserve cost
         est_cost = 0.05
-        res_id = ""
-        if self.budget_tracker:
-            est_cost = self.budget_tracker.estimate_cost(self.model, input_tokens=3000, max_tokens=1500)
-            res_id = self.budget_tracker.reserve(
-                role="debugger",
-                provider=self.provider.name,
-                model=self.model,
-                estimated_cost=est_cost,
-            )
-
         system_prompt = (
             "You are a Senior Debugging Specialist. A local coding agent has failed multiple fix attempts. "
             "Your job is to diagnose the root cause and provide concise, targeted patch suggestions strictly "
@@ -262,17 +252,28 @@ class CloudEscalationHandler:
                 provider=self.provider.name,
                 model=self.model,
                 messages=messages,
-                content_classes=["gate_logs", "test_files"],
+                content_classes=["gate_logs", "source_code"] if recent_code else ["gate_logs"],
                 run_id=run_id,
             )
 
-        # 3. Call cloud model
-        resp = await self.provider.chat(
-            model=self.model,
-            messages=messages,
-            max_tokens=1500,
-            temperature=0.1,
-        )
+        res_id = ""
+        if self.budget_tracker:
+            est_cost = self.budget_tracker.estimate_cost(self.model, input_tokens=3000, max_tokens=1500)
+            res_id = self.budget_tracker.reserve(
+                role="debugger",
+                provider=self.provider.name,
+                model=self.model,
+                estimated_cost=est_cost,
+            )
+
+        try:
+            resp = await self.provider.chat(
+                model=self.model, messages=messages, max_tokens=1500, temperature=0.1,
+            )
+        except BaseException:
+            if self.budget_tracker and res_id:
+                self.budget_tracker.release(res_id)
+            raise
 
         # 4. Commit actual cost
         if self.budget_tracker and res_id:

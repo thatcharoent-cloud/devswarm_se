@@ -52,7 +52,7 @@ DEVSWARM_E2E_CMD="python -m pytest -v tests/test_browser.py"
 DEVSWARM_E2E_REQUIRED=true
 ```
 
-The command runs in the sandbox against the integrated candidate before review and after review fixes. Use a test runner that starts and stops the application, drives a browser locally, and returns a failure if required checks fail or no required checks run. Include the browser and its dependencies in the sandbox image. `PR.md` records the end-to-end gate result, including when it did not run. With `DEVSWARM_E2E_REQUIRED=true`, a missing command or a failed run blocks readiness.
+The command runs in the sandbox against the integrated candidate before review and after review fixes. Use a test runner that starts and stops the application, drives a browser locally, and returns a failure if required checks fail or no required checks run. Include the browser and its dependencies in the sandbox image. `PR.md` records the end-to-end gate result, including when it did not run. With `DEVSWARM_E2E_REQUIRED=true`, the command must succeed and print evidence of passing tests such as a positive pytest pass count or verbose passing node IDs. An empty or all-skipped report blocks readiness.
 
 For acceptance criteria with a verification method beginning with `Browser E2E`, map the criterion to the full pytest node ID and use verbose pytest output (`-v` or `-rA`). DevSwarm looks for that test's result in the end-to-end gate output. A passing unit or HTTP suite leaves that criterion pending.
 
@@ -64,7 +64,7 @@ For an authorized project, configure each provider, model and budget, then recor
 
 ### Review and resume
 
-Keep the same trusted working directory, repository, mode and roles. With PM and architecture enabled, inspect `.swarm/runs/RUN_ID/artifacts/spec.md`, then use `devswarm approve-spec RUN_ID` only if accepted. Resume with `devswarm --resume RUN_ID` and the original options. Inspect `artifacts/architecture.md` before `devswarm approve-design RUN_ID` and resume again. Omitting mock flags can select cloud mode. A pause may exit successfully while awaiting approval.
+Keep the same trusted working directory, repository, mode and roles. With PM and architecture enabled, inspect `.swarm/runs/RUN_ID/artifacts/spec.md`, then use `devswarm approve-spec RUN_ID` only if accepted. Resume with `devswarm --resume RUN_ID` and the original options. Inspect `artifacts/architecture.md` before `devswarm approve-design RUN_ID` and resume again. Use the original mode on resume. New mock runs refuse a switch to live inference. A pause may exit successfully while awaiting approval.
 
 ### Inspect the candidate
 

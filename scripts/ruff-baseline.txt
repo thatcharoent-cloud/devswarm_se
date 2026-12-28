@@ -19,7 +19,6 @@ devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging 
 devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/agents/parser.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/agents/parser.py SIM102 Use a single `if` statement instead of nested `if` statements
-devswarm/agents/plan_schema.py I001 Import block is un-sorted or un-formatted
 devswarm/agents/plan_schema.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/agents/plan_schema.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/agents/plan_schema.py SIM102 Use a single `if` statement instead of nested `if` statements
@@ -34,7 +33,6 @@ devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary acce
 devswarm/agents/pm_schema.py RUF019 Unnecessary key check before dictionary access
 devswarm/agents/prompts.py F401 `typing.Any` imported but unused
 devswarm/agents/prompts.py I001 Import block is un-sorted or un-formatted
-devswarm/agents/qa_schema.py I001 Import block is un-sorted or un-formatted
 devswarm/agents/qa_schema.py PIE810 Call `startswith` once with a `tuple`
 devswarm/agents/roles.py I001 Import block is un-sorted or un-formatted
 devswarm/approval.py FURB177 Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
@@ -50,11 +48,9 @@ devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
-devswarm/dashboard.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dashboard.py S110 `try`-`except`-`pass` detected, consider logging the exception
-devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
 devswarm/dev_orchestrator.py BLE001 Do not catch blind exception: `Exception`
@@ -69,11 +65,8 @@ devswarm/dev_orchestrator.py C401 Unnecessary generator (rewrite as a set compre
 devswarm/dev_orchestrator.py F401 `dataclasses.dataclass` imported but unused
 devswarm/dev_orchestrator.py F401 `dataclasses.field` imported but unused
 devswarm/dev_orchestrator.py F401 `devswarm.agents.plan_schema.TaskPlanItem` imported but unused
-devswarm/dev_orchestrator.py F401 `devswarm.gates.GateSuiteResult` imported but unused
-devswarm/dev_orchestrator.py F401 `devswarm.platform.budget.BudgetExceededError` imported but unused
 devswarm/dev_orchestrator.py F401 `devswarm.platform.events.SwarmEvent` imported but unused
 devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.CriticalMemoryPressureError` imported but unused
-devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.KillSwitchTriggered` imported but unused
 devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.LoopDetector` imported but unused
 devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.ThroughputCollapsedError` imported but unused
 devswarm/dev_orchestrator.py F401 `devswarm.platform.guards.check_memory_pressure_critical` imported but unused
@@ -96,7 +89,6 @@ devswarm/dev_orchestrator.py PLW1508 Invalid type for environment variable defau
 devswarm/dev_orchestrator.py PLW1510 `subprocess.run` without explicit `check` argument
 devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
-devswarm/dev_orchestrator.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/dev_orchestrator.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/dev_orchestrator.py TRY401 Redundant exception object included in `logging.exception` call
 devswarm/dev_orchestrator.py UP017 Use `datetime.UTC` alias
@@ -110,7 +102,6 @@ devswarm/gates.py C414 Unnecessary `list()` call within `sorted()`
 devswarm/gates.py F401 `devswarm.platform.events.truncate_output` imported but unused
 devswarm/gates.py F401 `devswarm.platform.sandbox.CommandResult` imported but unused
 devswarm/gates.py F401 `typing.Any` imported but unused
-devswarm/gates.py I001 Import block is un-sorted or un-formatted
 devswarm/gates.py PLW1510 `subprocess.run` without explicit `check` argument
 devswarm/gates.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/gates.py SIM102 Use a single `if` statement instead of nested `if` statements
@@ -131,7 +122,6 @@ devswarm/pipeline.py F401 `dataclasses.dataclass` imported but unused
 devswarm/pipeline.py F401 `dataclasses.field` imported but unused
 devswarm/pipeline.py F401 `devswarm.agents.qa_schema.QAVacuousTestsError` imported but unused
 devswarm/pipeline.py F541 f-string without any placeholders
-devswarm/pipeline.py I001 Import block is un-sorted or un-formatted
 devswarm/pipeline.py S110 `try`-`except`-`pass` detected, consider logging the exception
 devswarm/pipeline.py SIM102 Use a single `if` statement instead of nested `if` statements
 devswarm/pipeline.py UP017 Use `datetime.UTC` alias
@@ -182,7 +172,6 @@ devswarm/platform/memory.py F401 `time` imported but unused
 devswarm/platform/memory.py S112 `try`-`except`-`continue` detected, consider logging the exception
 devswarm/platform/memory.py UP017 Use `datetime.UTC` alias
 devswarm/platform/outbound_filter.py BLE001 Do not catch blind exception: `Exception`
-devswarm/platform/outbound_filter.py SIM103 Return the condition `prov_name == "mock"` directly
 devswarm/platform/outbound_filter.py UP017 Use `datetime.UTC` alias
 devswarm/platform/outbound_filter.py UP017 Use `datetime.UTC` alias
 devswarm/platform/outbound_filter.py UP035 Import from `collections.abc` instead: `Callable`
@@ -297,7 +286,6 @@ main.py BLE001 Do not catch blind exception: `Exception`
 main.py BLE001 Do not catch blind exception: `Exception`
 main.py BLE001 Do not catch blind exception: `Exception`
 main.py EXE001 Shebang is present but file is not executable
-main.py I001 Import block is un-sorted or un-formatted
 main.py S110 `try`-`except`-`pass` detected, consider logging the exception
 tests/devswarm/test_agent_loop.py F401 `devswarm.agents.loop.TaskExecutionResult` imported but unused
 tests/devswarm/test_agent_loop.py F841 Local variable `res` is assigned to but never used

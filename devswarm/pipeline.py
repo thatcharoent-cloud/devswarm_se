@@ -5,7 +5,7 @@ Coordinates:
   1. PM Agent -> spec.md
   2. HUMAN GATE 1: approve-spec
   3. Software Architect Agent -> architecture.md + contract stubs
-  4. HUMAN GATE 2: approve-design (or --auto-approve-design for low risk)
+  4. HUMAN GATE 2: approve-design
   5. QA Agent (Test-First) -> tests/ (RED-check verified in sandbox)
   6. Task Brief synthesis (≤ 1500 tokens per brief) for local coders
 """
@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from devswarm.agents.architect_schema import ArchitectureDesign, render_architecture_markdown
+from devswarm.agents.architect_schema import (
+    ArchitectureDesign,
+    render_architecture_markdown,
+)
 from devswarm.agents.pm_schema import PMSpecification, render_spec_markdown
 from devswarm.agents.prompts import (
     ARCHITECT_SYSTEM_PROMPT,
@@ -27,11 +30,11 @@ from devswarm.agents.prompts import (
     QA_SYSTEM_PROMPT,
 )
 from devswarm.agents.qa_schema import (
-    QATestSuite,
-    RedCheckValidator,
     QARedCheckError,
     QASyntaxOrImportError,
+    QATestSuite,
     QAVacuousTestsError,
+    RedCheckValidator,
     validate_qa_ac_coverage,
 )
 from devswarm.platform.events import EventLog
@@ -45,6 +48,7 @@ from devswarm.platform.readiness import (
 )
 from devswarm.platform.sandbox import BaseSandbox
 from devswarm.providers.base import BaseProvider, ChatMessage
+from devswarm.tools.fs_tools import resolve_safe_path
 from devswarm.traceability import TraceabilityMatrix
 
 logger = logging.getLogger(__name__)
@@ -248,6 +252,8 @@ class PipelineController:
         pol = policy_version or compute_policy_version()
         base = base_sha or resolve_git_sha(self.repo_path, "HEAD")
         spec_hashes = compute_spec_hashes(self.artifacts_dir)
+        if "artifacts/spec.md" not in spec_hashes:
+            raise ValueError("Review spec.md before approving the specification")
         data = {
             "approved_at": datetime.now(timezone.utc).isoformat(),
             "run_id": self.run_id,
@@ -366,12 +372,7 @@ class PipelineController:
         if not self.design:
             return
         for contract in self.design.contracts:
-            target_path = (self.repo_path / contract.path).resolve()
-            try:
-                target_path.relative_to(self.repo_path)
-            except ValueError:
-                logger.warning("Skipping out-of-repo contract path '%s'", contract.path)
-                continue
+            target_path, _ = resolve_safe_path(contract.path, self.repo_path, for_write=True)
             target_path.parent.mkdir(parents=True, exist_ok=True)
             if target_path.exists():
                 existing = target_path.read_text(encoding="utf-8", errors="ignore").strip()
@@ -388,19 +389,6 @@ class PipelineController:
         ok, err, _ = check_approval_marker(self.design_approved_file, design_hashes)
         if ok:
             return True
-
-        if self.auto_approve_design and risk_tier != "high":
-            spec_hashes = compute_spec_hashes(self.artifacts_dir)
-            spec_ok = True
-            if spec_hashes:
-                spec_ok, _, _ = check_approval_marker(self.spec_approved_file, spec_hashes)
-            if spec_ok:
-                self.approve_design(
-                    notes="Auto-approved design via --auto-approve-design flag",
-                    actor="auto-approve-policy",
-                    risk_decision="low_risk_auto",
-                )
-                return True
 
         self.event_log.emit("gate_2_design_paused", args={"run_id": self.run_id, "reason": err, "risk_tier": risk_tier})
         raise GatePausedException(
@@ -422,6 +410,10 @@ class PipelineController:
         pol = policy_version or compute_policy_version()
         base = base_sha or resolve_git_sha(self.repo_path, "HEAD")
         design_hashes = compute_design_hashes(self.artifacts_dir)
+        if "artifacts/architecture.md" not in design_hashes:
+            raise ValueError("Review architecture.md before approving the design")
+        if compute_spec_hashes(self.artifacts_dir):
+            self.check_gate_1_spec_approval()
         data = {
             "approved_at": datetime.now(timezone.utc).isoformat(),
             "run_id": self.run_id,
@@ -452,6 +444,13 @@ class PipelineController:
         if existing_qa_file is not None:
             data = json.loads(existing_qa_file.read_text(encoding="utf-8"))
             self.test_suite = QATestSuite.model_validate(data)
+            errors = validate_qa_ac_coverage(self.test_suite, self.spec)
+            if errors:
+                raise QARedCheckError(" ".join(errors))
+            for test in self.test_suite.test_files:
+                path, _ = resolve_safe_path(test.path, self.repo_path)
+                if not path.is_file() or path.read_bytes() != test.content.encode("utf-8"):
+                    raise QARedCheckError(f"Frozen QA file missing or changed: {test.path}")
             return self.test_suite
 
         spec_file = self.artifacts_dir / "spec.md"
@@ -557,7 +556,7 @@ class PipelineController:
 
         # Write test files to target repository without overwriting existing non-run tests
         for tf in self.test_suite.test_files:
-            tpath = (self.repo_path / tf.path).resolve()
+            tpath, _ = resolve_safe_path(tf.path, self.repo_path, for_write=True)
             try:
                 tpath.relative_to(self.repo_path)
             except ValueError as exc:
@@ -573,11 +572,6 @@ class PipelineController:
             self._qa_written_files.add(tf.path)
 
         self._reconcile_package_structure()
-
-        # If running with MockSandbox without scripted outputs, ensure RED-check passes
-        if hasattr(self.sandbox, "script_command") and hasattr(self.sandbox, "scripted_outputs") and not self.sandbox.scripted_outputs:
-            self.sandbox.script_command("pytest --collect-only -q", exit_code=0, stdout="1 test collected")
-            self.sandbox.script_command("pytest -q", exit_code=1, stdout="FAILED tests - NotImplementedError")
 
         # Run RED-check in sandbox (with automated import repair retry)
         for attempt in range(2):
@@ -623,8 +617,11 @@ class PipelineController:
                     raise QARedCheckError(
                         f"QA suite JSON failed validation during import repair: {repair_exc}"
                     ) from repair_exc
+                errors = validate_qa_ac_coverage(self.test_suite, spec_obj)
+                if errors:
+                    raise QARedCheckError(" ".join(errors))
                 for tf in self.test_suite.test_files:
-                    tpath = (self.repo_path / tf.path).resolve()
+                    tpath, _ = resolve_safe_path(tf.path, self.repo_path, for_write=True)
                     try:
                         tpath.relative_to(self.repo_path)
                     except ValueError as exc:
@@ -685,16 +682,16 @@ class PipelineController:
                     pkg_names.add(clean)
 
         for pkg in pkg_names:
-            pkg_dir = self.repo_path / pkg
+            pkg_dir, _ = resolve_safe_path(pkg, self.repo_path, for_write=True)
             pkg_dir.mkdir(parents=True, exist_ok=True)
-            init_file = pkg_dir / "__init__.py"
+            init_file, _ = resolve_safe_path(f"{pkg}/__init__.py", self.repo_path, for_write=True)
             init_lines = []
 
             for contract in (self.design.contracts or []):
                 c_name = Path(contract.path).name
                 if c_name.endswith(".py") and not c_name.startswith("__"):
                     mod_name = c_name[:-3]
-                    target_stub = pkg_dir / c_name
+                    target_stub, _ = resolve_safe_path(f"{pkg}/{c_name}", self.repo_path, for_write=True)
                     if not target_stub.exists():
                         target_stub.write_text(
                             f"try:\n    from {mod_name} import *\nexcept ImportError:\n    pass\n",
@@ -707,13 +704,15 @@ class PipelineController:
 
         tests_dir = self.repo_path / "tests"
         if tests_dir.exists():
-            (tests_dir / "__init__.py").touch(exist_ok=True)
+            test_init, _ = resolve_safe_path("tests/__init__.py", self.repo_path, for_write=True)
+            if not test_init.exists():
+                test_init.touch()
             testpaths_cfg = "testpaths = tests\n"
         else:
             testpaths_cfg = ""
 
         # Guarantee pytest in target repo can always import modules from repo root
-        conftest = self.repo_path / "conftest.py"
+        conftest = resolve_safe_path("conftest.py", self.repo_path, for_write=True)[0]
         if not conftest.exists():
             conftest.write_text(
                 "import sys\nfrom pathlib import Path\n"
@@ -722,7 +721,7 @@ class PipelineController:
                 "    sys.path.insert(0, repo_root)\n",
                 encoding="utf-8",
             )
-        pytest_ini = self.repo_path / "pytest.ini"
+        pytest_ini = resolve_safe_path("pytest.ini", self.repo_path, for_write=True)[0]
         if not pytest_ini.exists():
             pytest_ini.write_text(f"[pytest]\npythonpath = .\n{testpaths_cfg}", encoding="utf-8")
 

@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from devswarm.tools.fs_tools import is_protected_path
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +52,10 @@ class WorktreeManager:
     """Manages git branches and worktrees for tasks in a run."""
 
     def __init__(self, repo_path: Path | str, run_id: str, swarm_dir: Path | str = ".swarm") -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", run_id) or ".." in run_id:
+            raise GitWorktreeError("Invalid run ID")
         self.repo_path = Path(repo_path).resolve()
+        self.frozen_tests: dict[str, str] = {}
         self.run_id = run_id
         self.swarm_dir = Path(swarm_dir).resolve()
         self.worktrees_root = self.swarm_dir / "worktrees" / run_id
@@ -88,7 +94,7 @@ class WorktreeManager:
             raise GitWorktreeError(
                 f"git {' '.join(args)} failed in {exec_cwd} (exit {res.returncode}): {res.stderr.strip()}"
             )
-        return res.returncode, res.stdout.strip(), res.stderr.strip()
+        return res.returncode, res.stdout if "-z" in args else res.stdout.strip(), res.stderr.strip()
 
     def ensure_clean_repo(self, allow_dirty_on_resume: bool = False) -> str:
         """Verify the repo is git-initialized and has no uncommitted changes."""
@@ -143,7 +149,7 @@ class WorktreeManager:
             rc_curr, curr_b, _ = self._run_git(["branch", "--show-current"], check=False)
             if rc_curr == 0 and curr_b.strip() == self.integration_branch:
                 return self.integration_branch
-            self._run_git(["checkout", self.integration_branch], check=False)
+            self._run_git(["checkout", self.integration_branch])
             return self.integration_branch
 
         base = base_commit or self.ensure_clean_repo(allow_dirty_on_resume=allow_dirty_on_resume)
@@ -183,21 +189,18 @@ class WorktreeManager:
 
     def get_changed_files(self, task_id: str | None = None, cwd: Path | None = None) -> list[str]:
         """Return actual non-transient modified, staged, or untracked files in git worktree."""
-        target_cwd = cwd or (self.worktrees_root / task_id if task_id else self.repo_path)
+        target_cwd = cwd or (self._task_dir(task_id) if task_id else self.repo_path)
         if not target_cwd.exists():
             return []
         changed: list[str] = []
         queries = (
-            ["diff", "--name-only", "HEAD"],
-            ["diff", "--cached", "--name-only"],
-            ["ls-files", "--others", "--exclude-standard"],
+            ["diff", "--name-only", "--no-renames", "-z", "HEAD"],
+            ["diff", "--cached", "--no-renames", "--name-only", "-z"],
+            ["ls-files", "--others", "--exclude-standard", "-z"],
         )
         for q in queries:
-            rc, out, _ = self._run_git(q, cwd=target_cwd, check=False)
-            if rc != 0:
-                continue
-            for raw_line in out.splitlines():
-                fpath = raw_line.strip().strip('"').replace("\\", "/")
+            _, out, _ = self._run_git(q, cwd=target_cwd)
+            for fpath in out.split("\0"):
                 if not fpath or self._is_transient_path(fpath):
                     continue
                 if fpath not in changed:
@@ -216,13 +219,15 @@ class WorktreeManager:
         import fnmatch
 
         changed = self.get_changed_files(task_id=task_id)
-        if not write_scope:
-            return changed
+        if not write_scope and changed:
+            raise GitWorktreeError("No write_scope for modified files")
 
-        norm_scope = [s.strip().replace("\\", "/").lstrip("./") for s in write_scope if s.strip()]
+        norm_scope = [s.strip().replace("\\", "/").removeprefix("./") for s in write_scope if s.strip()]
         out_of_scope: list[str] = []
         for fpath in changed:
-            norm_f = fpath.lstrip("./")
+            if fpath in self.frozen_tests or is_protected_path(fpath) or (self._task_dir(task_id) / fpath).is_symlink():
+                raise GitWorktreeError(f"Protected or frozen file in task changes: {fpath}")
+            norm_f = fpath.removeprefix("./")
             allowed = False
             for sp in norm_scope:
                 sp_clean = sp.rstrip("/")
@@ -260,16 +265,23 @@ class WorktreeManager:
         logger.info("Committed pre-implementation changes to integration branch: %s", commit_hash[:8])
         return commit_hash
 
-    def create_task_worktree(self, task_id: str) -> WorktreeSession:
+    def _task_dir(self, task_id: str) -> Path:
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", task_id) or ".." in task_id:
+            raise GitWorktreeError("Invalid task ID")
+        path = self.worktrees_root / task_id
+        if path.resolve() != path:
+            raise GitWorktreeError("Refusing a symlinked task directory")
+        return path
+
+    def create_task_worktree(self, task_id: str, *, require_clean_base: bool = False) -> WorktreeSession:
         """Create an isolated branch and worktree for task_id based off integration_branch."""
         self.setup_integration_branch()
 
         task_branch = f"swarm-task/{self.run_id}/{task_id}"
-        worktree_dir = self.worktrees_root / task_id
+        worktree_dir = self._task_dir(task_id)
 
-        # Clean existing worktree directory if it was left from a previous crashed run
         if worktree_dir.exists():
-            self.remove_worktree(task_id)
+            raise GitWorktreeError("Existing task worktree requires inspection before retry")
 
         worktree_dir.parent.mkdir(parents=True, exist_ok=True)
 
@@ -286,6 +298,10 @@ class WorktreeManager:
             )
             if anc_rc == 0:
                 self._run_git(["branch", "-f", task_branch, self.integration_branch])
+            elif require_clean_base:
+                raise GitWorktreeError("Unmerged task branch requires human inspection before retry")
+            else:
+                logger.warning("Opening preserved checkpoint for manual inspection: %s", task_branch)
 
         # Create git worktree
         self._run_git(["worktree", "add", str(worktree_dir), task_branch])
@@ -304,12 +320,12 @@ class WorktreeManager:
 
     def commit_changes(self, task_id: str, message: str, write_scope: list[str] | None = None) -> str | None:
         """Stage all modified files in the task worktree (enforcing write_scope if set) and create a commit."""
-        worktree_dir = self.worktrees_root / task_id
+        worktree_dir = self._task_dir(task_id)
         if not worktree_dir.exists():
             raise GitWorktreeError(f"Worktree for task {task_id} does not exist at {worktree_dir}")
 
         # Verify actual git changes stay within write_scope (prevents out-of-scope edits via run_command)
-        if write_scope:
+        if write_scope is not None:
             self.enforce_write_scope(task_id=task_id, write_scope=write_scope)
 
         # Check status
@@ -360,7 +376,7 @@ class WorktreeManager:
 
     def remove_worktree(self, task_id: str) -> None:
         """Remove a task worktree safely."""
-        worktree_dir = self.worktrees_root / task_id
+        worktree_dir = self._task_dir(task_id)
         if worktree_dir.exists():
             self._run_git(["worktree", "remove", "--force", str(worktree_dir)], check=False)
             if worktree_dir.exists():

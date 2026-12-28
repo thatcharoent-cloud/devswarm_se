@@ -149,10 +149,9 @@ async def test_cloud_escalation_handler_enabled(tmp_path: Path) -> None:
     )
 
     budget = CloudBudgetTracker()
-    outbound = OutboundFilter(swarm_dir=tmp_path)
+    outbound = OutboundFilter(swarm_dir=tmp_path, cloud_sees_code=True)
     # Acknowledge cloud call
-    ack_file = tmp_path / "cloud_ack.json"
-    ack_file.write_text(json.dumps({"acknowledged": True}), encoding="utf-8")
+    outbound.record_acknowledgment("anthropic", "claude-3-5-haiku")
 
     handler = CloudEscalationHandler(
         enabled=True,
@@ -448,6 +447,7 @@ async def test_orchestrator_qa_post_pass(tmp_path: Path) -> None:
     orch = DevOrchestrator(
         repo_path=repo_dir,
         goal="Post pass test",
+        cloud_sees_code=True,
         sandbox=mock_sb,
         swarm_dir=swarm_dir,
     )

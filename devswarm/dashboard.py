@@ -7,8 +7,10 @@ track task DAG progress, read spec/architecture/PR artifacts, and approve gates.
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -73,7 +75,11 @@ class DashboardDataProvider:
 
     def get_run_detail(self, run_id: str) -> dict[str, Any] | None:
         """Return full run details, task list, and markdown artifacts."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
+            return None
         run_dir = self.runs_dir / run_id
+        if run_dir.is_symlink():
+            return None
         if not run_dir.exists():
             return None
 
@@ -226,7 +232,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const body = Object.assign({}, extra || {});
       const res = await fetch('/api/runs/' + encodeURIComponent(currentRun) + '/' + act, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-DevSwarm-Action': '1' },
         body: JSON.stringify(body),
       });
       const data = await res.json();
@@ -278,7 +284,16 @@ def create_dashboard_handler(swarm_dir: Path | str = ".swarm") -> type[BaseHTTPR
             self.end_headers()
             self.wfile.write(body)
 
+        def _local_request(self) -> bool:
+            host = self.headers.get("Host", "").lower()
+            return bool(re.fullmatch(r"(127\.0\.0\.1|localhost)(:[0-9]+)?", host)) and (
+                self.headers.get("Origin", f"http://{host}") == f"http://{host}"
+            )
+
         def do_GET(self) -> None:
+            if not self._local_request():
+                self._send_json(403, {"error": "Local requests only"})
+                return
             parsed = urlparse(self.path).path
             if parsed == "/":
                 body = DASHBOARD_HTML.encode("utf-8")
@@ -302,32 +317,30 @@ def create_dashboard_handler(swarm_dir: Path | str = ".swarm") -> type[BaseHTTPR
             self._send_json(404, {"error": "Not found"})
 
         def _read_post_body(self) -> dict[str, Any]:
-            length_raw = self.headers.get("Content-Length", "0")
-            try:
-                length = int(length_raw)
-            except ValueError:
-                length = 0
-            if length <= 0:
-                return {}
-            raw = self.rfile.read(min(length, 65536)).decode("utf-8", errors="ignore")
-            try:
-                parsed_body = json.loads(raw)
-                return parsed_body if isinstance(parsed_body, dict) else {}
-            except Exception:
-                return {}
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                raise ValueError("Expected JSON")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 65536 or self.headers.get("Transfer-Encoding"):
+                raise ValueError("Invalid body length")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise TypeError("Expected a JSON object")
+            return body
 
         def _authorize_post(self, body: dict[str, Any]) -> tuple[bool, str]:
             expected_token = os.getenv("DEVSWARM_DASHBOARD_TOKEN", "").strip()
             if expected_token:
                 auth_hdr = self.headers.get("Authorization", "")
                 provided = auth_hdr.removeprefix("Bearer ").strip() if auth_hdr.startswith("Bearer ") else self.headers.get("X-DevSwarm-Token", "").strip()
-                if provided != expected_token:
+                if not hmac.compare_digest(provided.encode(), expected_token.encode()):
                     return False, "Unauthorized: valid dashboard bearer token required."
                 actor_from_hdr = self.headers.get("X-DevSwarm-Actor", "").strip() or str(body.get("actor", "")).strip()
                 if not actor_from_hdr:
                     return False, "Operator attribution required: supply X-DevSwarm-Actor or 'actor' field."
                 return True, actor_from_hdr
 
+            if self.headers.get("X-DevSwarm-Action") != "1":
+                return False, "Missing dashboard action header"
             actor_val = (
                 self.headers.get("X-DevSwarm-Actor", "").strip()
                 or str(body.get("actor", "")).strip()
@@ -336,15 +349,22 @@ def create_dashboard_handler(swarm_dir: Path | str = ".swarm") -> type[BaseHTTPR
             return True, actor_val
 
         def do_POST(self) -> None:
+            if not self._local_request():
+                self._send_json(403, {"ok": False, "error": "Invalid host or origin"})
+                return
+            try:
+                body = self._read_post_body()
+            except (ValueError, TypeError, RecursionError):
+                self._send_json(400, {"ok": False, "error": "Invalid JSON request"})
+                return
             parsed = urlparse(self.path).path
             parts = [p for p in parsed.split("/") if p]
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "runs":
                 run_id, act = parts[2], parts[3]
                 run_dir = swarm_path / "runs" / run_id
-                if not run_dir.exists():
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id) or run_dir.is_symlink() or not run_dir.is_dir():
                     self._send_json(404, {"ok": False, "error": f"Run '{run_id}' not found"})
                     return
-                body = self._read_post_body()
                 auth_ok, auth_or_actor = self._authorize_post(body)
                 if not auth_ok:
                     self._send_json(403, {"ok": False, "error": auth_or_actor})
@@ -398,10 +418,9 @@ def create_dashboard_handler(swarm_dir: Path | str = ".swarm") -> type[BaseHTTPR
             if len(parts) == 6 and parts[0] == "api" and parts[1] == "runs" and parts[3] == "tasks" and parts[5] == "approve":
                 run_id, task_id = parts[2], parts[4]
                 run_dir = swarm_path / "runs" / run_id
-                if not run_dir.exists():
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id) or run_dir.is_symlink() or not run_dir.is_dir():
                     self._send_json(404, {"ok": False, "error": f"Run '{run_id}' not found"})
                     return
-                body = self._read_post_body()
                 auth_ok, auth_or_actor = self._authorize_post(body)
                 if not auth_ok:
                     self._send_json(403, {"ok": False, "error": auth_or_actor})
@@ -430,6 +449,8 @@ def create_dashboard_handler(swarm_dir: Path | str = ".swarm") -> type[BaseHTTPR
 
 def run_dashboard(swarm_dir: str | Path = ".swarm", host: str = "127.0.0.1", port: int = 8787) -> None:
     """Start the blocking DevSwarm Web UI server."""
+    if host not in {"localhost", "127.0.0.1"}:
+        raise ValueError("The dashboard requires a loopback host")
     server = HTTPServer((host, port), create_dashboard_handler(swarm_dir))
     print(f"🌐 DevSwarm Web Dashboard running at http://{host}:{port}")
     print("   Press Ctrl+C to stop.")

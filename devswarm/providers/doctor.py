@@ -226,7 +226,7 @@ class ProvidersDoctor:
         results: list[ProviderCheckResult] = []
 
         # Iterate active/hybrid roles
-        roles_to_check = ["pm", "architect", "qa", "backend", "frontend", "tester", "reviewer"]
+        roles_to_check = self.registry.roles_config
         for role_name in roles_to_check:
             r_cfg = self.registry.roles_config.get(role_name, {})
             prov_name = r_cfg.get("provider", os.getenv("ORCHESTRATOR_PROVIDER", "openrouter"))

@@ -71,7 +71,7 @@ def test_first_call_cloud_acknowledgment(tmp_path):
 def test_offline_mode_blocking(tmp_path):
     swarm_dir = tmp_path / ".swarm"
     filter_ = OutboundFilter(swarm_dir=swarm_dir, offline=True)
-    filter_.record_acknowledgment()
+    filter_.record_acknowledgment("anthropic")
 
     # Cloud call fails under offline mode
     with pytest.raises(OfflineModeActiveError):
@@ -83,21 +83,18 @@ def test_offline_mode_blocking(tmp_path):
             content_classes=["goal"],
         )
 
-    # Ollama call succeeds even when offline flag is on
-    msgs = filter_.filter_and_validate(
-        role="backend",
-        provider="ollama",
-        model="qwen2.5-coder:7b",
-        messages=[ChatMessage(role="user", content="Code feature")],
-        content_classes=["*"],
-    )
-    assert len(msgs) == 1
+    # A retired adapter name cannot exempt any request from offline mode.
+    with pytest.raises(OfflineModeActiveError):
+        filter_.filter_and_validate(
+            role="backend", provider="ollama", model="retired",
+            messages=[ChatMessage(role="user", content="Code feature")], content_classes=["*"],
+        )
 
 
 def test_hard_deny_patterns(tmp_path):
     swarm_dir = tmp_path / ".swarm"
     filter_ = OutboundFilter(swarm_dir=swarm_dir)
-    filter_.record_acknowledgment()
+    filter_.record_acknowledgment("openai")
 
     # Including .env file
     with pytest.raises(SecurityPolicyViolationError) as exc_info:
@@ -126,7 +123,7 @@ def test_hard_deny_patterns(tmp_path):
 def test_role_content_classes_and_cloud_sees_code(tmp_path):
     swarm_dir = tmp_path / ".swarm"
     filter_ = OutboundFilter(swarm_dir=swarm_dir, cloud_sees_code=False)
-    filter_.record_acknowledgment()
+    filter_.record_acknowledgment("anthropic")
 
     # PM allowed classes: goal, spec, repo_map, user_answers
     # Attempting to send diffs without --cloud-sees-code fails
@@ -166,7 +163,7 @@ def test_secret_redaction(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-live-real-secret-123456789")
     swarm_dir = tmp_path / ".swarm"
     filter_ = OutboundFilter(swarm_dir=swarm_dir, log_payloads=True)
-    filter_.record_acknowledgment()
+    filter_.record_acknowledgment("anthropic")
 
     secret_prompt = (
         "Here is my OpenAI key: sk-abcdefghijklmnopqrstuvwxyz1234567890\n"
@@ -200,7 +197,7 @@ def test_secret_redaction(tmp_path, monkeypatch):
 def test_payload_size_limit(tmp_path):
     swarm_dir = tmp_path / ".swarm"
     filter_ = OutboundFilter(swarm_dir=swarm_dir)
-    filter_.record_acknowledgment()
+    filter_.record_acknowledgment("anthropic")
     filter_.max_payload_bytes = 1000  # Set low limit for test
 
     giant_prompt = "x" * 1500
