@@ -37,7 +37,8 @@ Expect five resolved YAML paths and a catalog-only report. This does not validat
 | Environment | Evidence |
 |---|---|
 | macOS arm64, Python 3.13 | Local mock tests and disposable Git worktrees |
-| Linux, Windows, other Python versions | No local verification claimed |
+| Ubuntu 24.04, Python 3.11 and 3.13 | [Hosted CI](https://github.com/thatcharoent-cloud/devswarm_se/actions/runs/52242187705) verified offline tests, packaging and the installed demo at 953bf99 |
+| Windows and other Python versions | Unverified |
 | Live providers, Docker, other languages | Require separate validation with the selected tools and project |
 | Browser and full-stack pilot | In progress. Browser behavior, accessibility and visual design remain unverified |
 

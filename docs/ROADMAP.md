@@ -1,6 +1,6 @@
 # Roadmap
 
-The current branch includes a fixed Python demo, isolated Git changes, local verification and a proposed CI workflow. See the [ledger](IMPLEMENTATION_STATUS.md) for results and the [changelog](../CHANGELOG.md) for scope. Hosted CI and public release need owner action.
+The current branch includes a fixed Python demo, isolated Git changes, local verification and a GitHub Actions workflow. See the [ledger](IMPLEMENTATION_STATUS.md) for results and the [changelog](../CHANGELOG.md) for scope. Public release requires a separate owner decision.
 
 **Near term** — Reproduce the offline path independently and check both CI jobs on the intended revision. Resolve onboarding failures before expanding the workflow.
 

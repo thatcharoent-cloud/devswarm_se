@@ -155,7 +155,7 @@ Replayed the README block in another fresh checkout and the release notes block 
 | devswarm_se-0.3.0rc1-py3-none-any.whl | 83c1c5b07ba71b68180ca4feb9d52ca49595ef2b8ee8df06c5d2272af4eee8ef |
 | devswarm_se-0.3.0rc1.tar.gz | 5edc24130908949e7f76dd84fd18084e7c0dfbc2b0bad9305989c8ee40e6f4ab |
 
-Hosted CI NOT VERIFIED. Public release NO-GO pending exact-SHA hosted checks and owner decisions in the [release checklist](RELEASE_NOTES.md). Next DS-070 local preparation.
+Hosted CI for the local c0748fd artifacts NOT VERIFIED. Public release NO-GO pending exact-SHA hosted checks and owner decisions in the [release checklist](RELEASE_NOTES.md). Next DS-070 local preparation.
 
 ## Phase 7 — Genuine adoption and feedback
 
@@ -175,6 +175,16 @@ DS-071 [baseline snapshot](ADOPTION_EVIDENCE.md) PASS for recording dated public
 
 **Regression check.** Disposable snapshot with the recording and tutorials, installed CLI, config and mock doctor passed. Ruff 408 existing and 0 new. `python -m pytest -q -rs` passed 270 in 37.08s with no failures or skips. After the opt-in wording change, python -m pytest -q tests/devswarm/test_configuration.py tests/devswarm/test_contributing.py passed 16 in 0.61s. The tested product source remains c0748fd. No further phases authorized.
 
+## Feature branch CI follow-up
+
+The owner authorized a push of `codex/devswarm-readiness` and CI fixes only. No merge, tag, deployment or publication. The feature branch includes later documentation and tests. The local artifacts above remain tied to c0748fd.
+
+**DS-030 / DS-041 review.** The [first hosted run](https://github.com/thatcharoent-cloud/devswarm_se/actions/runs/52241875121) on 80fed2a failed on both Ubuntu jobs. Each had 269 passes and one failure. The local secret-scrubbing test in tests/devswarm/test_milestone2_readiness.py ran Docker when the CLI was present, returning 125. Reproduced with a temporary Docker executable returning 125 and `python -m pytest -q tests/devswarm/test_milestone2_readiness.py -k f4_local` (1 failed, 7 deselected).
+
+**Correction at 953bf99.** Select the explicit local fallback in the fixture and verify a harmless environment marker reaches the subprocess while fake secrets do not. Added a separate regression in tests/devswarm/test_sandbox.py requiring an attempted Docker invocation to return the failure without retrying on the host. Runtime isolation and CI configuration unchanged. With the temporary Docker stand-in on PATH, `python -m pytest -q tests/devswarm/test_sandbox.py tests/devswarm/test_milestone2_readiness.py` passed 13 in 0.86s. Local `python -m pytest -q -rs` passed 271 in 39.71s, no skips or failures. Ruff found 408 existing and 0 new findings.
+
+**AC-031 PASS for the feature branch.** [Hosted run 52242187705](https://github.com/thatcharoent-cloud/devswarm_se/actions/runs/52242187705) verified 953bf9946ec36d8ffa5eea0399b01be2b0a632de on Ubuntu 24.04. Python 3.11.18 passed 271 in 21.32s and 3.13.18 passed 271 in 20.31s, zero failures or skips. Both jobs passed setup, config validation, mock doctor, compileall, lint, both archive checks, fresh wheel install, three independent fixture tests, provenance, staging and same-wheel rollback (0.5999s and 0.675s respectively). Both uploaded temporary CI artifacts. Dry runs remained awaiting production authorization. No real Docker image, browser or live provider evaluation claimed. Use the [runbook](OPERATIONS_RUNBOOK.md) to verify any new SHA. The publication gate stays closed.
+
 ## Acceptance matrix
 
 | Scope | Local result | Evidence and remaining gate |
@@ -182,7 +192,7 @@ DS-071 [baseline snapshot](ADOPTION_EVIDENCE.md) PASS for recording dated public
 | DS-001–004 | PASS | ecedce5 baseline reproduced. Known workflow failure resolved in 2038cd8. |
 | AC-010–014 | PASS | Offline help, malformed config, links, YAML parity and clear pilot limits. |
 | AC-020–024 | PASS | Mock-only coordinator, network tripwires, rejection, design pause, installed demo and independent tests. |
-| AC-030–034 | PASS locally | Actionlint, build, installation, inventory, hashes and runbook. AC-031 hosted verification pending. |
+| AC-030–034 | PASS | Local validation and both hosted jobs at 953bf99. Release artifacts require their own exact-SHA checks. |
 | DS-040–048 | PASS within tested scope | Negative consent, worktree, gates, human approval, recovery, dashboard, redaction and release tests. |
 | DS-049 | PASS for fixed example | Browser, Docker and live evaluation NOT VERIFIED. |
 | AC-050–053 | PASS | Contributor reproduction, template checks, approved reporting address, six draft issues and maintainer guidance. |

@@ -2,7 +2,7 @@
 
 ## Local checks and CI
 
-[CI](../.github/workflows/ci.yml) declares push, pull request and manual checks on Ubuntu 24.04 with Python 3.11 and 3.13. Actions are pinned to release commits, checkout credentials are removed and contents are read-only. No provider secrets are needed. Review upstream changes before updating pins. Hosted execution remains pending until the owner pushes. Docker, browser and live-model testing are outside this workflow.
+[CI](../.github/workflows/ci.yml) declares push, pull request and manual checks on Ubuntu 24.04 with Python 3.11 and 3.13. Actions are pinned to release commits, checkout credentials are removed and contents are read-only. No provider secrets are needed. Review upstream changes before updating pins. Check the [hosted runs](https://github.com/thatcharoent-cloud/devswarm_se/actions) for the exact commit before making a release decision. Tests cover Docker invocation and failure handling with fixtures. Running a real sandbox image, browser tests and live inference are outside this workflow.
 
 Start from a clean, trusted checkout with an empty dist directory and a fresh virtual environment. Keep personal environment files and target projects out of the build tree. Installation and isolated builds can access the package index. For a cached run, supply PIP_NO_INDEX and PIP_FIND_LINKS with all required wheels.
 
