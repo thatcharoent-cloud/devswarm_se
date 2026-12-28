@@ -90,6 +90,24 @@ def test_docker_unavailable_refusal(tmp_path):
     assert "Docker is not available and sandboxed execution is required" in res.stderr
 
 
+def test_docker_failure_never_retries_on_host(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+
+    sandbox = DockerSandbox(unsafe_local_exec=True)
+    sandbox.docker_available = True
+    calls = []
+
+    def docker_failure(args, **kwargs):
+        calls.append(args)
+        return CompletedProcess(args, 125, stdout="", stderr="container unavailable")
+
+    monkeypatch.setattr("devswarm.platform.sandbox.subprocess.run", docker_failure)
+    result = sandbox.run_command("pytest", tmp_path)
+    assert calls == [sandbox.build_docker_args("pytest", tmp_path)]
+    assert result.exit_code == 125
+    assert result.stderr == "container unavailable"
+
+
 def test_mock_sandbox_execution(tmp_path):
     mock_sb = MockSandbox()
     mock_sb.add_result(stdout="5 passed, 0 failed in 0.4s", exit_code=0)

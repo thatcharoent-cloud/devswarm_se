@@ -357,9 +357,18 @@ def test_f4_local_sandbox_scrubs_secrets_and_worktree_enforces_scope(tmp_path: P
     monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-secret-8888")
     monkeypatch.setenv("DEVSWARM_DASHBOARD_TOKEN", "dash-token-7777")
 
+    # Explicitly exercise the local runner even on hosts with the Docker CLI.
+    monkeypatch.setenv("DEVSWARM_TEST_MARKER", "local-fixture")
     sb = DockerSandbox(unsafe_local_exec=True)
-    res = sb.run_command("python -c \"import os; print(os.getenv('ANTHROPIC_API_KEY',''), os.getenv('PERPLEXITY_API_KEY',''), os.getenv('DEVSWARM_DASHBOARD_TOKEN',''))\"", worktree_dir=tmp_path)
+    sb.docker_available = False
+    res = sb.run_command(
+        'python -c "import os; print(os.environ[\'DEVSWARM_TEST_MARKER\'], '
+        "os.getenv('ANTHROPIC_API_KEY',''), os.getenv('PERPLEXITY_API_KEY',''), "
+        "os.getenv('DEVSWARM_DASHBOARD_TOKEN',''))\"",
+        worktree_dir=tmp_path,
+    )
     assert res.exit_code == 0
+    assert res.stdout.strip() == "local-fixture"
     assert "ant-secret-9999" not in res.stdout
     assert "pplx-secret-8888" not in res.stdout
     assert "dash-token-7777" not in res.stdout
