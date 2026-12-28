@@ -388,3 +388,31 @@ def test_risk_acceptance_cannot_replace_completed_tasks(tmp_path, case):
     with pytest.raises(ApprovalError, match="Task evidence|Incomplete/failed"):
         ApprovalManager(swarm_dir=state).approve_run(run_id=run_id, risk_decision="accepted")
     assert "def mul" not in (repo / "calc.py").read_text()
+
+
+@pytest.mark.parametrize("failed_command", ["status", "stash"])
+def test_git_failure_stops_approval_before_checkout(tmp_path, monkeypatch, failed_command):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_test_git_repo(repo)
+    run_id = "run_git_failure"
+    create_integration_branch(repo, f"swarm/{run_id}")
+    state = tmp_path / "state"
+    run = state / "runs" / run_id
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text(json.dumps({"run_id": run_id, "target_repo": str(repo)}))
+    _seed_verified_readiness(repo, run, run_id)
+    (repo / "local.txt").write_text("keep this work")
+    real_run = subprocess.run
+
+    def simulate_failure(args, **kwargs):
+        if args[:2] == ["git", failed_command]:
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="fixture error")
+        assert args[:2] not in (["git", "checkout"], ["git", "merge"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", simulate_failure)
+    with pytest.raises(ApprovalError, match="Unable to"):
+        ApprovalManager(swarm_dir=state).approve_run(run_id=run_id, force=True)
+    assert (repo / "local.txt").read_text() == "keep this work"
+    assert not (run / "APPROVED").exists()

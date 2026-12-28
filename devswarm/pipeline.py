@@ -236,7 +236,7 @@ class PipelineController:
         raise GatePausedException(
             f"\n⏸️  PAUSED AT GATE 1: Spec Approval Required ({err})\n"
             f"   Review the specification at: {self.artifacts_dir / 'spec.md'}\n"
-            f"   To approve: python main.py approve-spec {self.run_id}\n"
+            f"   To approve: devswarm approve-spec {self.run_id}\n"
         )
 
     def approve_spec(
@@ -394,7 +394,7 @@ class PipelineController:
         raise GatePausedException(
             f"\n⏸️  PAUSED AT GATE 2: Architecture Design Approval Required ({err})\n"
             f"   Review architecture and contracts at: {self.artifacts_dir / 'architecture.md'}\n"
-            f"   To approve: python main.py approve-design {self.run_id}\n"
+            f"   To approve: devswarm approve-design {self.run_id}\n"
         )
 
     def approve_design(

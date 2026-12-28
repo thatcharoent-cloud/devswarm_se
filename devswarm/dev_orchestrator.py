@@ -616,7 +616,7 @@ class DevOrchestrator:
             print(f"\n❌ Outbound policy blocked: {exc}", file=sys.stderr)
             if "--cloud-sees-code" in str(exc):
                 print(
-                    f"   Re-run with: python main.py --resume {self.run_id} --repo {self.repo_path} --cloud-sees-code",
+                    "   Keep code sharing disabled unless the project owner permits sending code to this provider.",
                     file=sys.stderr,
                 )
             return 1
@@ -1458,7 +1458,7 @@ class DevOrchestrator:
         print(f"\n📋 Run finalized: Integration branch {self.worktrees.integration_branch} ({candidate_sha[:12] if candidate_sha else 'unknown'})")
         print(f"✨ Pull Request generated: {pr_file}")
         print(f"   Readiness State : {readiness.state} (Risk Tier: {readiness.risk_tier})")
-        print(f"   Reviewer Verdict: {review_report.verdict} (Confidence: {review_report.confidence_score * 100:.0f}%)")
+        print(f"   {'Scripted mock reviewer' if is_mock_run else 'Reviewer'} Verdict: {review_report.verdict} (Confidence: {review_report.confidence_score * 100:.0f}%)")
         if readiness.blockers:
             for blk in readiness.blockers:
                 print(f"   ⛔ Blocker: {blk}")
@@ -1477,8 +1477,8 @@ class DevOrchestrator:
         if readiness.state == "blocked":
             print(f"\n⛔ Merge BLOCKED until blockers are resolved.")
             return 1
-        print(f"\n👉 To approve and merge into main:")
-        print(f"   python main.py approve --run-id {self.run_id}" + (" --accept-risk" if readiness.state == "verified" else ""))
+        print("\nOnly after inspecting the evidence, from the run launcher directory:")
+        print(f"   devswarm approve {self.run_id}" + (" --accept-risk" if readiness.state == "verified" else ""))
         return 0
 
     async def _execute_task_work(

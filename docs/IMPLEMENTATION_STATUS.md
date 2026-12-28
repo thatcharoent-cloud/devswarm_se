@@ -120,7 +120,7 @@ DS-052 COMPLETE. AC-050/051 PASS. Runbook recommendations match the two matrix j
 
 ## Phase 6 — Local release candidate
 
-**IN_PROGRESS.** Phase 5 passed on a0aa2b877b72ad7a6995d427356248c88b09e9cd. Inspect version metadata, release help and runbook before building. Reuse the Phase 3 local drill. Separate later handoff documents from the exact tested source commit.
+**IN_PROGRESS · Reopened after installed output review.** Phase 5 passed on a0aa2b877b72ad7a6995d427356248c88b09e9cd. Inspect version metadata, release help and runbook before building. Reuse the Phase 3 local drill. Separate later handoff documents from the exact tested source commit.
 
 | Task | Plan and gate |
 |---|---|
@@ -129,3 +129,20 @@ DS-052 COMPLETE. AC-050/051 PASS. Runbook recommendations match the two matrix j
 | DS-062 | AC-063. Record SHA and digests in this ledger. Supply checklist and upgrade guidance. No remote CI, tags, publication or production approval. Recheck availability before publishing. |
 
 **Initial checks.** On 2026-12-28 UTC, `git tag --list` empty. Public GETs of [tags](https://api.github.com/repos/thatcharoent-cloud/devswarm_se/tags) and [releases](https://api.github.com/repos/thatcharoent-cloud/devswarm_se/releases) returned HTTP 200 with empty lists. [PyPI JSON](https://pypi.org/pypi/devswarm-se/json) returned 404. No known public version collision. Deleted or private publications and future availability cannot be inferred. Reviewed `devswarm release --help` in disposable checkout. Python 3.11 grammar parsing of tracked Python files succeeded using Python 3.13 ast. No 3.11 runtime result implied.
+
+**Superseded build, exclude from distribution. Original verification for 5781af338bfd08c6b41c74eda7ef18fdaa2b4d41.** DS-060 COMPLETE. AC-060 PASS within the public checks above. Owner chose 0.3.0rc1 for new demo and safety behavior. Confirmed version in pyproject, changelog, [draft release notes](RELEASE_NOTES.md), both distributions, installed module, SBOM and provenance. The intended build is this exact commit, before later reporting and adoption documentation.
+
+DS-061 COMPLETE. AC-061 PASS locally. AC-062 PASS. New local clone, Python 3.13.7, macOS arm64, clean HOME, dotenv disabled, fixture Git identity and local wheel cache. Repeated all commands in the [runbook](OPERATIONS_RUNBOOK.md), including strict twine, compileall, pip check, config validation, mock doctor, Ruff (409 existing, 0 new), actionlint v1.7.12 and `python -m pytest -q -rs --junitxml=results.xml`. 268 passed in 35.65s, 0 failures, errors or skips. `git diff --check ecedce5..HEAD` clean. Independent wheel smoke and entire release notes shell block succeeded outside checkout. Version 0.3.0rc1, calculator 2f4895fc7e74, 3 passed, two done tasks and +10/−1. Inspected status, Git refs, PR.md, READINESS.json and acceptance.txt for run_20261228T062838910216Z. No human acceptance or target merge.
+
+**Review.** Cross-checked JUnit totals, archive paths and contents (69 wheel, 74 source), script allowlist, SHA-256, SBOM component hash, provenance, staging and rollback revision bindings with local Python zipfile, tarfile, hashlib, json and ElementTree. No forbidden state, local paths or recognizable secret patterns found in distributions. Built-in scan returned zero findings. Self-generated environment SBOM only. Local CLI/config smoke and same-wheel rollback passed in 0.5727s. Dry run recorded staged_verified_awaiting_prod_auth. No live deployment decision, browser evidence or signed provenance.
+
+DS-062 COMPLETE for local handoff. AC-063 PASS for withholding publication. Owner checklist in release notes. Local ignored directory `dist/0.3.0rc1-5781af3/` contains verification.json, sbom.json, SHA256SUMS and the following files. Rechecked copied artifacts with `shasum -a 256 -c SHA256SUMS`. Preserve these exact bytes. A fresh build can have different hashes.
+
+| Artifact | SHA-256 |
+|---|---|
+| devswarm_se-0.3.0rc1-py3-none-any.whl | 4947701615b1f96b1843d4e40d061621a252602633cf4aff0a8c2161e1aafd57 |
+| devswarm_se-0.3.0rc1.tar.gz | 9e17a814ce688182699b1830ebc032a5485f6e45841ee48eb74ad394f8d0b6d4 |
+
+Hosted CI NOT VERIFIED. Public distribution NO-GO pending owner authorization, exact-SHA hosted checks and a final publication review. No push, tag, registry upload or account changes. Next DS-070 local preparation only.
+
+**Reopened DS-061/062 before recording.** Reading the installed console output and generated PR revealed a source-only instruction (`python main.py`) outside the checkout. This invalidated the previous user guidance. Recheck DS-012, DS-021, DS-042 and DS-061. Change CLI, pipeline, orchestrator, approval and PR instructions to the installed executable. During review found unchecked Git status and stash failures before checkout. Fail closed and test both cases in test_approval, test console and PR instructions in test_demo and test_pr. Repeat full build and regression suite before recording. No version ever published by this work. The first local build is superseded and excluded from the handoff.

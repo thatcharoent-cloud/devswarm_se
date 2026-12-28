@@ -39,10 +39,12 @@ def get_run(base):
     return next(base.glob("devswarm-demo-*/.swarm/runs/run_*"))
 
 
-async def test_repeat_demo(isolated):
+async def test_repeat_demo(isolated, capsys):
     assert Path("examples/mock_quickstart/goal.md").read_text().strip() == demo.GOAL
     for _ in range(2):
         assert await demo.run() == 0
+    console = capsys.readouterr().out
+    assert "python main.py" not in console
     runs = list(isolated.glob("devswarm-demo-*/.swarm/runs/run_*"))
     assert len(runs) == 2
     for run in runs:
@@ -56,6 +58,11 @@ async def test_repeat_demo(isolated):
         pr = (run / "PR.md").read_text()
         assert "dummy-only" not in pr and "Scripted mock inference" in pr
         assert "Cloud Inference" not in pr
+        assert f"devswarm approve {run.name}" in console
+        assert "python main.py" not in pr
+        for action in ("approve", "reject"):
+            assert f"devswarm {action} {run.name}" in pr
+            assert build_parser().parse_args([action, run.name]).run_id_arg == run.name
 
 
 async def test_failed_demo_cannot_merge(isolated, monkeypatch):

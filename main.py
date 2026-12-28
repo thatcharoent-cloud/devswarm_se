@@ -427,7 +427,7 @@ async def async_main(args: argparse.Namespace) -> int:
             return 1
         tq = TaskQueue(db_path=swarm_runs / target_id / "tasks.db")
         if tq.retry_task(task_id):
-            print(f"✅ Task [{task_id}] reset to READY in run {target_id}. Resume with: python main.py --resume {target_id}")
+            print(f"✅ Task [{task_id}] reset to READY in run {target_id}. Include devswarm --resume {target_id} with the original repository, roles and mode flags.")
             return 0
         print(f"❌ Could not reset task [{task_id}] in run {target_id}.", file=sys.stderr)
         return 1
@@ -470,12 +470,11 @@ async def async_main(args: argparse.Namespace) -> int:
         )
         if args.subcommand == "approve-spec":
             ctrl.approve_spec(notes=notes, actor=actor, base_sha=manifest_base_sha)
-            print(f"   Resume pipeline with: python main.py --resume {target_id}")
-            return 0
         else:
             ctrl.approve_design(notes=notes, actor=actor, base_sha=manifest_base_sha)
-            print(f"   Resume pipeline with: python main.py --resume {target_id}")
-            return 0
+        print(f"   For CLI runs, use devswarm --resume {target_id} with the original repository, roles and mode flags.")
+        print("   For the calculator demo, return to the waiting demo terminal instead.")
+        return 0
 
     # 2. Main Software Engineering Swarm Execution
     goal = args.goal or args.goal_pos
@@ -492,7 +491,7 @@ async def async_main(args: argparse.Namespace) -> int:
 
     if not goal and not args.resume:
         print("❌ Error: A development goal (e.g. --goal \"...\" or file) is required.", file=sys.stderr)
-        print("   Usage: python main.py --repo <path> --goal \"<description>\"", file=sys.stderr)
+        print("   Usage: devswarm --repo <path> --goal \"<description>\"", file=sys.stderr)
         return 1
 
     if args.offline and not args.mock:

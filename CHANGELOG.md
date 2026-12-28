@@ -18,6 +18,8 @@ No additional product changes recorded.
 
 ### Fixed
 
+- Generated review and resume instructions now use the installed CLI. Approval stops if Git cannot check or save local changes.
+
 - Required E2E evidence, frozen QA files and stale task checkpoints now block unsafe completion (1183bb9).
 
 ### Security

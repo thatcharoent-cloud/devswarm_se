@@ -302,14 +302,14 @@ class PRGenerator:
 
 ## Human Product Owner Actions
 
-To merge this pull request into the default branch:
+From the run launcher directory, only after reviewing the evidence and resolving blockers, approve with
 ```bash
-python main.py approve --run-id {run_id}
+devswarm approve {run_id}
 ```
 
-To reject this pull request and retain branch for inspection:
+To decline and retain the branch for inspection, use
 ```bash
-python main.py reject --run-id {run_id} --reason "Your feedback here"
+devswarm reject {run_id} --reason "Your feedback here"
 ```
 """
 
