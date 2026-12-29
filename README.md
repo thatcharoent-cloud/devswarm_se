@@ -2,6 +2,8 @@
 
 Turn a small feature brief into an inspectable Git candidate. DevSwarm validates a model-proposed plan, schedules scoped worktrees in dependency order, runs checks and records the review. You decide whether to merge. Start with a disposable Python project.
 
+[Boardwalk case study](docs/BOARDWALK.md) · See the working UI, the first design rejection, the interventions and the final test results.
+
 ```mermaid
 flowchart LR
   A[Brief] --> B[Optional PM and architecture with human gates]
@@ -91,3 +93,45 @@ The [architecture](docs/ARCHITECTURE.md) distinguishes runtime behavior from pro
 DevSwarm is licensed under the [MIT License](LICENSE).
 
 See [Contributing](CONTRIBUTING.md) for a clean setup and review process. Read the [code of conduct](CODE_OF_CONDUCT.md), report vulnerabilities [privately](SECURITY.md), and check the [changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md) before proposing work.
+
+### Research and final owner review (development checkout)
+
+Set `DEVSWARM_LOCAL_RESEARCH=1` to search committed README.md and docs Markdown at the run's base revision. The launcher saves up to six keyword-ranked excerpts in LOCAL_RESEARCH.txt. Inspect these as untrusted context. Mock or offline planning can use them locally. Cloud planning requires code-sharing consent. This option does not enable web searches. Use the PM, architecture, QA and reviewer roles described above for a full project. Keep both human planning checkpoints.
+
+From the private launcher directory, inspect the report and Git diff before deciding. Replace RUN and SHA with the run ID and full candidate SHA.
+
+```bash
+devswarm finalize RUN
+git -C /path/to/target diff BASE_SHA SHA
+```
+
+Review PR.md, tests, unresolved issues, acceptance evidence and enabled roles. A skipped stage provides no approval. Mock results cannot establish live model quality. The following are alternative owner actions.
+
+- `devswarm finalize RUN accept --candidate SHA` records local acceptance only. High-risk decisions also require explicit `--accept-risk`. No merge, push or release happens. The existing `approve` command separately authorizes a local merge.
+- `devswarm finalize RUN request-changes --candidate SHA --reason "Specific feedback"` blocks the current run. Review `.swarm/runs/RUN/REVISION.md` and use it with `--goal-file` on a fresh run from a clean authorized baseline. It carries the goal and feedback, not the candidate's code. Repeat planning approvals.
+- `devswarm reject RUN --reason "Reason"` rejects the run.
+
+Keep launcher state private. Local filesystem access is the trust boundary. These records are unsigned.
+
+For a scripted trial from a clean installed checkout, run `python examples/checksum_trial/trial.py /path/to/downloads` with the [v0.3.0rc1 wheel, Python source distribution and SHA256SUMS](https://github.com/thatcharoent-cloud/devswarm_se/releases/tag/v0.3.0rc1) in that folder. The trial creates a temporary Git project. It uses fixed backend and tester responses and simulated review, runs real pytest and seven external CLI checks on known code, and leaves main untouched. It omits PM and architecture stages. Inspect the printed run from its temporary launcher directory.
+
+### Product research and browser review
+
+This feature is in the source checkout and postdates v0.3.0rc1.
+
+For a new Boardwalk-style web project, set `DEVSWARM_PRODUCT_SOURCES` to the
+path of a local JSON object mapping 3–8 HTTPS documentation URLs from at least
+three hosts to public notes (20–1200 characters each, file ≤16,000 bytes).
+Only include information approved for the configured provider. The PM compares
+the supplied notes, without fetching URLs, and records tradeoffs, design decisions
+and proposed browser checks in `artifacts/comparison.md`. Review the sources and
+comparison alongside the spec. Architecture must include a UI blueprint.
+
+This opt-in workflow requires PM, architect, QA and reviewer roles, a required
+E2E gate with a real interaction suite, and a Docker image with Selenium and
+Chromium. The current probe expects `python app.py` serving port 8080. It runs
+the candidate commit without external networking and checks the initial page
+at 390 and 1440 pixels for overflow, control labels, target sizes and console
+errors. Review the two local `artifacts/viewport-*.png` images before accepting.
+The reviewer receives metrics and design decisions, not screenshot pixels.
+Passing these checks cannot establish design quality or full accessibility.

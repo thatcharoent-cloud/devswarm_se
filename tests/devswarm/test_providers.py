@@ -373,3 +373,19 @@ async def test_adapters_retry_on_remote_protocol_error(monkeypatch):
     assert ant_resp.content == "Recovered Anthropic"
     assert ant_calls == 2
 
+
+
+@pytest.mark.parametrize("arguments,reason", [('{"path":', "tool_calls"), ("[]", "tool_calls"), ("{}", "length")])
+def test_invalid_tool_batch_is_not_dispatched(arguments, reason):
+    adapter = OpenAICompatibleAdapter(
+        name="fixture", base_url="https://example.invalid", api_key="test",
+        pricing=ModelPricing(input_per_million=1, output_per_million=1),
+    )
+    calls = [{"id": "first", "function": {"name": "finish_task", "arguments": "{}"}},
+             {"id": "second", "function": {"name": "write_file", "arguments": arguments}}]
+    payload = {"choices": [{"message": {"tool_calls": calls}, "finish_reason": reason}],
+               "usage": {"prompt_tokens": 25, "completion_tokens": 10}}
+    result = adapter._parse_success_response(payload, "test", 1)
+    assert not result.tool_calls
+    assert result.usage.total_tokens == 35
+    assert result.cost_usd > 0

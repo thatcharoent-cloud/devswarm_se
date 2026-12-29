@@ -328,6 +328,7 @@ class CloudGateway:
         tools: list[Any] | None = None,
         temperature: float = 0.2,
         max_tokens: int = 2048,
+        _length_retry: bool = True,
     ) -> Any:
         """Validate, budget-reserve, invoke provider.chat, and commit actual spend."""
         effective_run_id = run_id if run_id is not None else self.run_id
@@ -343,15 +344,27 @@ class CloudGateway:
                 max_tokens=max_tokens,
             )
 
-        safe_messages = self.outbound_filter.filter_and_validate(
-            role=role,
-            provider=prov_name,
-            model=model,
-            messages=messages,
-            content_classes=content_classes,
-            file_names=file_names,
-            run_id=effective_run_id,
-        )
+        while True:
+            try:
+                safe_messages = self.outbound_filter.filter_and_validate(
+                    role=role, provider=prov_name, model=model, messages=messages,
+                    content_classes=content_classes, file_names=file_names, run_id=effective_run_id,
+                )
+                break
+            except PayloadSizeExceededError:
+                # Drop one complete historical tool exchange, never the task,
+                # user corrections, system instructions or latest tool exchange.
+                turns = [i for i, m in enumerate(messages) if m.role == "assistant" and m.tool_calls]
+                if len(turns) < 2:
+                    raise
+                start = turns[0]
+                end = start + 1
+                while end < len(messages) and messages[end].role == "tool":
+                    end += 1
+                if end == start + 1:
+                    raise
+                messages = messages[:start] + messages[end:]
+                logger.info("Removed an older tool exchange to fit outbound limit for %s", role)
 
         res_id: str | None = None
         if self.budget_tracker is not None:
@@ -386,4 +399,17 @@ class CloudGateway:
             actual_cost = pricing.calculate_cost(in_tok, out_tok)
             self.budget_tracker.commit(res_id, actual_cost)
 
+        raw = getattr(resp, "raw", None)
+        choices = raw.get("choices") if isinstance(raw, dict) else None
+        if (isinstance(choices, list) and choices and isinstance(choices[0], dict)
+                and choices[0].get("finish_reason") == "length"):
+            # Never execute a partial tool call or parse incomplete structured output.
+            if not _length_retry or max_tokens >= 24576:
+                raise RuntimeError("Provider exhausted output allowance. Split the task into smaller edits.")
+            return await self.chat(
+                provider=provider, model=model, messages=messages, role=role,
+                content_classes=content_classes, file_names=file_names, run_id=effective_run_id,
+                response_format=response_format, tools=tools, temperature=temperature,
+                max_tokens=min(max_tokens * 2, 24576), _length_retry=False,
+            )
         return resp

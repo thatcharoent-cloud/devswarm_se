@@ -12,6 +12,7 @@ Enforces:
 
 from __future__ import annotations
 
+import ast
 import logging
 import re
 from pathlib import Path
@@ -45,6 +46,13 @@ class QATestFile(BaseModel):
     def validate_syntax(cls, v: str) -> str:
         try:
             compile(v, "<test_file>", "exec")
+            for node in ast.walk(ast.parse(v)):
+                if isinstance(node, ast.Attribute) and ast.unparse(node) in {
+                    "pytest.mark.skip", "pytest.mark.skipif", "pytest.mark.xfail",
+                    "pytest.skip", "pytest.xfail", "pytest.importorskip",
+                    "unittest.skip", "unittest.skipIf", "unittest.skipUnless",
+                }:
+                    raise ValueError("Generated acceptance tests must run without skips or xfail")
         except SyntaxError as exc:
             raise ValueError(f"Test file contains syntax error: {exc}") from exc
         return v
@@ -270,14 +278,14 @@ class RedCheckValidator:
             or "AssertionError" in combined_output
             or "TypeError" in combined_output
             or "AttributeError" in combined_output
-            or "NameError" in combined_output
             or "ValueError" in combined_output
             or "KeyError" in combined_output
         )
-        if not has_stub_failures and (
-            "SyntaxError:" in combined_output
-            or "ImportError:" in combined_output
-            or "ModuleNotFoundError:" in combined_output
+        if (
+            re.search(r"(?m)^\s*(?:E\s+)?(?:[\w./-]+:\d+: )?NameError:", combined_output)
+            or (not has_stub_failures and any(
+                token in combined_output for token in ("SyntaxError:", "ImportError:", "ModuleNotFoundError:")
+            ))
         ):
             raise QASyntaxOrImportError(
                 f"QA tests crashed with syntax or import failure:\n{combined_output}"

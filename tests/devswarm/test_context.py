@@ -77,3 +77,17 @@ def test_context_compaction_at_70_percent() -> None:
     assert ctx.compaction_count == 1
     assert ctx.estimate_tokens() < initial_tokens
     assert any("compacted to fit context" in m["content"] for m in compacted_messages)
+
+
+def test_large_file_body_omitted_only_from_history():
+    ctx = AgentContext(num_ctx=16384)
+    args = {"path": "app.py", "content": "boardwalk" * 5000}
+    call = {"id": "abc", "name": "write_file", "arguments": args,
+            "function": {"name": "write_file", "arguments": args}}
+    ctx.add_assistant(tool_calls=[call])
+    stored = ctx.messages[-1].tool_calls[0]
+    assert "boardwalk" not in str(stored)
+    assert stored["function"]["arguments"]["path"] == "app.py"
+    assert stored["arguments"] == stored["function"]["arguments"]
+    assert stored["id"] == "abc"
+    assert call["arguments"]["content"] == "boardwalk" * 5000
