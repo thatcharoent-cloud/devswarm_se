@@ -225,6 +225,8 @@ class DevOrchestrator:
         else:
             self.enabled_roles = self._determine_enabled_roles()
 
+        self.product_review = (bool(manifest_snapshot.get("product_review")) if resume_run_id
+                               else bool(os.getenv("DEVSWARM_PRODUCT_SOURCES")))
         self._resume_snapshot = manifest_snapshot
         self.run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -434,6 +436,8 @@ class DevOrchestrator:
                 logger.warning("Existing plan.json rejected (%s); generating new plan", exc)
 
         repo_map = generate_repo_map(self.repo_path, max_chars=6000)
+        if self.cloud_sees_code or self.mock_mode or self.offline:
+            repo_map += "\n" + getattr(self, "local_context", "")
         coding_roles = [r for r in sorted(self.enabled_roles) if r not in ("pm", "architect", "qa", "reviewer")]
         if not coding_roles:
             coding_roles = ["backend", "tester"]
@@ -546,7 +550,12 @@ class DevOrchestrator:
             logger.warning("Plan attempt 1 failed validation: %s. Retrying once with error feedback...", errors)
 
             # Attempt 2: Repair retry
-            repair_prompt = build_plan_repair_prompt(resp.content, errors)
+            repair_prompt = build_plan_repair_prompt(resp.content, errors) + (
+                f"\nRecalculate the sum across ALL tasks. Limit {self.max_run_minutes:g} minutes "
+                f"and {self.max_files_per_task} files per task. Combine related edits to one file "
+                "in a single task. Preserve existing tests. Required paths: "
+                + json.dumps(sorted(set(contract_paths + deliverable_paths)))
+            )
             if isinstance(self.client, BaseProvider):
                 retry_messages = [
                     ChatMessage(role="system", content=system_prompt),
@@ -646,6 +655,7 @@ class DevOrchestrator:
                 "max_files_per_task": self.max_files_per_task,
                 "unload_every_n_tasks": self.unload_every_n_tasks,
                 "enabled_roles": sorted(self.enabled_roles),
+                "product_review": self.product_review,
                 "offline": self.offline,
                 "mock_mode": self.mock_mode or isinstance(self.client, MockLLM),
             },
@@ -681,6 +691,24 @@ class DevOrchestrator:
             self.event_log.emit("run_failed", args={"error": str(exc)})
             return 1
 
+        if os.getenv("DEVSWARM_LOCAL_RESEARCH") == "1":
+            from devswarm.research.local import research_docs
+
+            self.local_context = research_docs(self.repo_path, self.worktrees.base_commit, self.goal)
+            (self.run_dir / "LOCAL_RESEARCH.txt").write_text(self.local_context, encoding="utf-8")
+
+        if self.product_review:
+            from devswarm.research.product import source_notes
+
+            if not {"pm", "architect", "qa", "reviewer"}.issubset(self.enabled_roles):
+                raise ValueError("Product review requires PM, architecture, QA and review")
+            evidence = self.run_dir / "artifacts" / "product_sources.json"
+            if not is_resume:
+                notes = source_notes(Path(os.environ["DEVSWARM_PRODUCT_SOURCES"]))
+                evidence.parent.mkdir(exist_ok=True)
+                evidence.write_text(json.dumps(notes, indent=2), encoding="utf-8")
+            source_notes(evidence)
+
         # 3. Pre-Implementation Pipeline (PM -> Gate 1 -> Architect -> Gate 2 -> QA Test-First)
         pipeline_ctrl = PipelineController(
             run_id=self.run_id,
@@ -695,6 +723,8 @@ class DevOrchestrator:
         )
 
         repo_map = generate_repo_map(self.repo_path, max_chars=6000)
+        if self.cloud_sees_code or self.mock_mode or self.offline:
+            repo_map += "\n" + getattr(self, "local_context", "")
         assumptions = self.clarify_requirements()
 
         try:
@@ -1197,7 +1227,32 @@ class DevOrchestrator:
             if (not file.is_file() or file.resolve() != file
                     or file.read_bytes() != content.encode("utf-8")):
                 return sha, GateSuiteResult(passed=False, summary=f"Missing or changed frozen QA test: {path}")
+        if getattr(self, "product_review", False):
+            from devswarm.product_review import evaluate_product
+
+            self.product_evidence = ""
+            browser = result.results.get("e2e")
+            if not browser or not browser.passed or not browser.required:
+                return sha, GateSuiteResult(passed=False, summary="Product review requires a passing required E2E gate")
+            try:
+                self.product_evidence = await asyncio.to_thread(
+                    evaluate_product, self.repo_path, self.sandbox, self.run_dir / "artifacts", sha
+                )
+            except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+                return sha, GateSuiteResult(passed=False, summary=f"Product evaluation failed ({type(exc).__name__})")
         return sha, result
+
+    def _product_brief(self, spec: str) -> str:
+        if not getattr(self, "product_review", False):
+            return spec
+        study = (self.run_dir / "artifacts" / "comparison.md").read_text(encoding="utf-8")
+        decisions = [part.splitlines()[0] for part in (
+            section.strip() for section in study.split("**Design decision**")[1:] if section.strip()
+        )]
+        return ("Evaluate the actual workflow against these competitive design decisions. Check presentation, "
+                "effort, discoverability and mobile usability. Do not infer visual polish from metrics alone. "
+                "Request changes for missing behavior. Screenshots are local only.\n"
+                + getattr(self, "product_evidence", "") + "\n" + "\n".join(decisions) + "\n" + spec)
 
     async def _finalize_run(self) -> int:
         """Evaluate final integration state, run senior reviewer, and generate PR."""
@@ -1285,7 +1340,7 @@ class DevOrchestrator:
             task_summaries=task_summaries,
             current_active_model=self.model,
             gate_result=cum_gate_res,
-            spec_summary=spec_summary,
+            spec_summary=self._product_brief(spec_summary),
             multi_agent=not is_mock_run,
             review_round=review_round,
             research_manager=self.research_manager,
@@ -1363,7 +1418,7 @@ class DevOrchestrator:
                 task_summaries=task_summaries,
                 current_active_model=self.model,
                 gate_result=cum_gate_res,
-                spec_summary=spec_summary,
+                spec_summary=self._product_brief(spec_summary),
                 multi_agent=True,
                 review_round=review_round,
                 research_manager=self.research_manager,
@@ -1500,7 +1555,8 @@ class DevOrchestrator:
         if readiness.state == "blocked":
             print(f"\n⛔ Merge BLOCKED until blockers are resolved.")
             return 1
-        print("\nOnly after inspecting the evidence, from the run launcher directory:")
+        print(f"Inspect the handoff with devswarm finalize {self.run_id}")
+        print("Only to authorize a separate merge after review:")
         print(f"   devswarm approve {self.run_id}" + (" --accept-risk" if readiness.state == "verified" else ""))
         return 0
 
@@ -1725,6 +1781,7 @@ class DevOrchestrator:
 
     async def _try_auto_replan(self, failed_task: SwarmTask, failure_reason: str) -> bool:
         """Attempt once to dynamically split a failed task into two smaller subtasks."""
+        self.kill_switch.check()
         if self.mock_mode or "_part" in failed_task.id:
             return False
         if failed_task.id.startswith("review_fix_") and "Quality gates failed" in failure_reason:
@@ -1738,10 +1795,11 @@ class DevOrchestrator:
 
         prompt = (
             f"Task '{failed_task.id}' ({failed_task.title}) failed with: {failure_reason}\n"
-            f"Original description: {failed_task.description[:800]}\n"
+            f"Required stack and original task constraints: {failed_task.description[:4800]}\n"
             f"Write scope: {failed_task.write_scope}\n"
             f"Test scope: {failed_task.test_scope}\n\n"
             "Split this into 2 smaller, focused sequential subtasks so each fits easily within turn limits.\n"
+            "Preserve the approved architecture. Do not change frameworks or add dependencies.\n"
             "CONSTRAINTS:\n"
             "1. Both subtasks are strictly confined to Write scope above — NEVER invent or require editing files outside Write scope.\n"
             "2. Never tell Subtask 1 'do not create <file>' if <file> is the only file in Write scope / Test scope; instead, have Subtask 1 create the initial working core in that file and Subtask 2 extend it.\n"

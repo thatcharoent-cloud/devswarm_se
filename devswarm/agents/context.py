@@ -70,11 +70,29 @@ class AgentContext:
         self.messages.append(AgentMessage(role="user", content=content))
 
     def add_assistant(self, content: str = "", tool_calls: list[dict[str, Any]] | None = None) -> None:
+        # Keep the original executable arguments untouched. File bodies can otherwise
+        # appear twice in history and exhaust the outbound payload limit.
+        history = []
+        for call in tool_calls or []:
+            fn = call.get("function") or {}
+            args = call.get("arguments", fn.get("arguments"))
+            if call.get("name", fn.get("name")) in ("write_file", "edit_file") and isinstance(args, dict):
+                compact = {
+                    key: f"[{len(value)} chars omitted from history]" if (
+                        key != "path" and isinstance(value, str) and len(value) > 1024
+                    ) else value for key, value in args.items()
+                }
+                call = dict(call)
+                if "arguments" in call:
+                    call["arguments"] = compact
+                if "arguments" in fn:
+                    call["function"] = dict(fn, arguments=compact)
+            history.append(call)
         self.messages.append(
             AgentMessage(
                 role="assistant",
                 content=content or "",
-                tool_calls=tool_calls or [],
+                tool_calls=history,
             )
         )
 

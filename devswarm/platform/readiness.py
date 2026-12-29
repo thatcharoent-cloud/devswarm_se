@@ -70,7 +70,7 @@ def compute_policy_version(
 def compute_spec_hashes(artifacts_dir: Path) -> dict[str, str]:
     """Hash current PM specification artifacts."""
     hashes: dict[str, str] = {}
-    for name in ("spec.md", "spec.json"):
+    for name in ("spec.md", "spec.json", "product_sources.json", "comparison.md"):
         digest = sha256_file(artifacts_dir / name)
         if digest:
             hashes[f"artifacts/{name}"] = digest
@@ -91,7 +91,8 @@ def compute_run_artifact_hashes(run_dir: Path) -> dict[str, str]:
     """Hash key governance and verification artifacts for a run (excluding mutable readiness)."""
     artifacts_dir = run_dir / "artifacts"
     hashes = compute_design_hashes(artifacts_dir)
-    for rel in ("artifacts/qa_tests.json", "artifacts/qa_suite.json"):
+    for rel in ("artifacts/qa_tests.json", "artifacts/qa_suite.json", "artifacts/product-review.json",
+                "artifacts/viewport-390.png", "artifacts/viewport-1440.png"):
         digest = sha256_file(run_dir / rel)
         if digest:
             hashes[rel] = digest
@@ -333,6 +334,8 @@ def evaluate_run_readiness(
     human_review_needed = False
 
     # 1. Rejection check
+    if (run_path / "CHANGES_REQUESTED").exists():
+        blockers.append("Owner requested changes. Start a new review cycle.")
     if (run_path / "REJECTED").is_file():
         rej = _read_json(run_path / "REJECTED")
         reason = rej.get("reason", "Run was rejected")
@@ -378,7 +381,17 @@ def evaluate_run_readiness(
 
     # 5. Gate 1 & Gate 2 artifact-bound approvals (if spec/architecture artifacts exist)
     spec_hashes = compute_spec_hashes(artifacts_dir)
-    spec_ok = True
+    snapshot = _read_json(run_path / "manifest.json").get("config_snapshot") or {}
+    if snapshot.get("product_review") or (artifacts_dir / "product_sources.json").exists():
+        report = _read_json(artifacts_dir / "product-review.json")
+        required = ("comparison.md", "product_sources.json", "viewport-390.png", "viewport-1440.png")
+        if (not candidate_sha or report.get("candidate") != candidate_sha
+                or not all(live_artifacts.get("artifacts/" + name) for name in required)):
+            blockers.append("Product research or exact-revision browser evidence missing.")
+    roles = snapshot.get("enabled_roles") or []
+    if "pm" in roles and not spec_hashes:
+        blockers.append("Required specification is missing.")
+    spec_ok = bool(spec_hashes)
     if spec_hashes:
         spec_ok, spec_err, _ = check_approval_marker(
             run_path / "SPEC_APPROVED", spec_hashes, expected_base_sha=base_sha
@@ -387,8 +400,10 @@ def evaluate_run_readiness(
             blockers.append(f"Gate 1 (SPEC_APPROVED): {spec_err}")
 
     design_hashes = compute_design_hashes(artifacts_dir)
-    design_ok = True
+    design_ok = False
     has_arch = bool(sha256_file(artifacts_dir / "architecture.md") or sha256_file(artifacts_dir / "architecture.json"))
+    if "architect" in roles and not has_arch:
+        blockers.append("Required architecture is missing.")
     if has_arch:
         design_ok, design_err, _ = check_approval_marker(
             run_path / "DESIGN_APPROVED", design_hashes, expected_base_sha=base_sha

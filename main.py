@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from devswarm.approval import ApprovalManager
+from devswarm.approval import ApprovalError, ApprovalManager
 from devswarm.dev_orchestrator import DevOrchestrator
 from devswarm.llm.mock_llm import MockLLM
 from devswarm.platform.budget import BudgetExceededError
@@ -124,6 +124,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub_rel.add_argument("--owner", default="", help="Responsible on-call / release owner for promotion.")
     sub_rel.add_argument("--incident-ref", default="docs/OPERATIONS_RUNBOOK.md#incident-to-backlog-workflow", help="Incident workflow link.")
     sub_rel.add_argument("--live-prod-authorized", action="store_true", default=False, help="Mark explicit production authorization after manual verification.")
+
+    final = subparsers.add_parser("finalize", help="Inspect or decide on a candidate without merging.")
+    final.add_argument("target")
+    final.add_argument("decision", nargs="?", choices=["inspect", "accept", "request-changes"], default="inspect")
+    final.add_argument("--candidate", default="")
+    final.add_argument("--reason", default="")
+    final.add_argument("--accept-risk", action="store_true")
 
     # Subcommand: reject
     sub_rej = subparsers.add_parser("reject", help="Reject pull request and record reason.")
@@ -251,6 +258,17 @@ async def async_main(args: argparse.Namespace) -> int:
             run_stop.write_text("Stopped via CLI", encoding="utf-8")
         print("🛑 Swarm kill switch activated (.swarm/STOP). Running tasks will halt cleanly at next step.")
         return 0
+
+    if args.subcommand == "finalize":
+        import json
+        try:
+            result = ApprovalManager().finalize(args.target, args.decision, args.candidate,
+                                                args.reason, args.accept_risk)
+            print(json.dumps(result, indent=2))
+            return 0
+        except (ApprovalError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Finalization failed: {exc}", file=sys.stderr)
+            return 1
 
     if args.subcommand == "approve":
         target_id = args.run_id or args.run_id_arg

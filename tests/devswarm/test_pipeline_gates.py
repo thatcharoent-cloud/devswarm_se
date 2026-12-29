@@ -207,6 +207,13 @@ async def test_qa_red_check_validator(tmp_path):
     with pytest.raises(QASyntaxOrImportError):
         await RedCheckValidator.validate_red_check(suite, mock_sandbox, worktree_dir=str(tmp_path))
 
+    # A real stub failure must not hide a broken QA fixture.
+    mock_sandbox.script_command("pytest --collect-only -q", exit_code=0, stdout="2 tests collected")
+    mock_sandbox.script_command("pytest -q", exit_code=1,
+                                stdout="FAILED test_api - NotImplementedError\nE   NameError: name 'app' is not defined")
+    with pytest.raises(QASyntaxOrImportError):
+        await RedCheckValidator.validate_red_check(suite, mock_sandbox, worktree_dir=str(tmp_path))
+
     # 2. Premature pass (vacuous test)
     mock_sandbox.script_command("pytest --collect-only -q", exit_code=0, stdout="1 test collected")
     mock_sandbox.script_command("pytest -q", exit_code=0, stdout="1 passed in 0.01s")

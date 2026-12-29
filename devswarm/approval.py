@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -112,11 +113,56 @@ class ApprovalManager:
             traceability_ready=recorded.traceability_ready,
             unresolved_issues=recorded.unresolved_issues,
             waived_acs=recorded.waived_acs,
+            acceptance_summary=recorded.acceptance_summary,
             expected_policy_version=recorded.policy_version,
             expected_artifact_hashes=recorded.artifact_hashes,
             risk_decision=effective_risk,
             actor=actor,
         )
+
+    def finalize(self, run_id: str, decision: str = "inspect", candidate: str = "",
+                 reason: str = "", accept_risk: bool = False) -> dict[str, Any]:
+        """Inspect or record a local owner decision without checking out or merging."""
+        from devswarm.platform.events import redact_secrets
+
+        root = self.swarm_dir / "runs" / run_id
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id) or root.is_symlink():
+            raise ApprovalError("Invalid run ID")
+        actor = default_operator_actor()
+        record = self.inspect_readiness(run_id, actor=actor,
+                                        risk_decision="accepted" if accept_risk and decision == "accept" else "")
+        manifest = json.loads((root / "manifest.json").read_text())
+        output = record.to_dict()
+        output["goal"] = manifest.get("goal", "")
+        snapshot = manifest.get("config_snapshot") or {}
+        output["mock_mode"] = snapshot.get("mock_mode", "unknown")
+        output["enabled_roles"] = snapshot.get("enabled_roles", [])
+        output["evidence"] = [str(root / name) for name in
+                              ("LOCAL_RESEARCH.txt", "artifacts", "PR.md", "acceptance.txt", "READINESS.json")
+                              if (root / name).exists()]
+        markers = ("APPROVED", "REJECTED", "CHANGES_REQUESTED", "ACCEPTED")
+        previous = next((name for name in markers if (root / name).exists()), None)
+        output["owner_record"] = previous
+        if decision == "inspect":
+            return output
+        if previous or not candidate or candidate != record.candidate_sha:
+            raise ApprovalError("Existing decision or candidate mismatch")
+        if decision == "accept":
+            if record.state != "merge-ready" or record.blockers:
+                raise ApprovalError("Candidate is not ready for acceptance")
+            marker = "ACCEPTED"
+        elif decision == "request-changes" and reason.strip():
+            marker = "CHANGES_REQUESTED"
+        else:
+            raise ApprovalError("A change request requires feedback")
+        output.update(owner_record=marker, reason=redact_secrets(reason.strip()),
+                      decided_at=datetime.now(UTC).isoformat(), actor=actor)
+        with (root / marker).open("x", encoding="utf-8") as stream:
+            json.dump(output, stream, indent=2)
+        if marker == "CHANGES_REQUESTED":
+            with (root / "REVISION.md").open("x", encoding="utf-8") as stream:
+                stream.write(f"{output['goal']}\n\nOwner requested changes to {candidate}\n{output['reason']}\n")
+        return output
 
     def approve_run(
         self,

@@ -345,14 +345,20 @@ class OpenAICompatibleAdapter(BaseProvider):
         raw_tools = msg.get("tool_calls", [])
         for i, tc in enumerate(raw_tools):
             fn = tc.get("function", {})
-            args_str = fn.get("arguments", "{}")
+            args_str = fn.get("arguments")
             if isinstance(args_str, dict):
                 args = args_str
             else:
                 try:
                     args = json.loads(args_str)
-                except Exception:
-                    args = {"raw": args_str}
+                except (TypeError, ValueError):
+                    args = None
+            if not isinstance(args, dict) or choices[0].get("finish_reason") == "length":
+                # Reject the entire batch before dispatch. Keep usage for cost reconciliation.
+                logger.warning("Rejected malformed or truncated tool calls from %s", self.name)
+                normalized_tools.clear()
+                content = "Incomplete tool call. Retry with smaller edits and complete JSON arguments."
+                break
 
             normalized_tools.append(
                 ToolCall(

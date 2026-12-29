@@ -52,3 +52,24 @@ Ask another human to review external changes when practical. Check that changes 
 Only the owner can authorize settings changes or publication. Proposed after CI runs on the default branch, require both verify-and-package jobs (Python 3.11 and 3.13) by the names GitHub actually reports. Block force pushes and branch deletion. Prefer PRs and resolved discussions. Avoid making a solo maintainer depend on an unavailable second approver. Confirm the issue forms and security policy link render after the files reach the default branch.
 
 Suggested labels include bug, docs, enhancement, good first issue, help wanted, needs reproduction and blocked. Reserve security for already public hardening work. Suggested description is “A Python CLI for human-reviewed development with scoped Git worktrees, approval gates and an offline demo.” Suggested topics are ai-agents, multi-agent-systems, developer-tools, software-engineering, git-worktree, llm and python. These recommendations make no remote changes.
+
+### Recovering from model and QA failures
+
+- When an outbound request is too large, the gateway removes older tool calls
+  and their results together, preserving system and user instructions and the
+  newest exchange. The complete filter runs again. If the remaining request
+  still exceeds policy, split the task or reduce its input.
+- A cloud response marked `finish_reason=length` is discarded before tool
+  execution. Below 24,576 requested output tokens, the gateway retries once
+  with up to twice the allowance, capped at 24,576. Both calls count towards
+  spend. A budget refusal stops the retry. Other invalid outputs follow the
+  existing validation and repair paths.
+- QA receives Python interface names for approved contract and test paths.
+  Generated tests with standard pytest skip or xfail markers are rejected.
+  A failed RED check removes unchanged newly created drafts before the repair
+  attempt so renamed tests cannot leave stale imports. External edits stop
+  cleanup. Frozen suites remain subject to byte checks.
+- Cloud reviewers can receive up to 42,000 serialized diff bytes, reduced
+  for tighter outbound limits. A shortened diff cannot receive automatic
+  approval. Inspect the full diff locally when manual review is required.
+  Human specification, architecture and final acceptance decisions still apply.

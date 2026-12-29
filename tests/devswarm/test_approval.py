@@ -416,3 +416,51 @@ def test_git_failure_stops_approval_before_checkout(tmp_path, monkeypatch, faile
         ApprovalManager(swarm_dir=state).approve_run(run_id=run_id, force=True)
     assert (repo / "local.txt").read_text() == "keep this work"
     assert not (run / "APPROVED").exists()
+
+
+@pytest.mark.parametrize("decision", ["accept", "request-changes"])
+def test_finalize_without_merge(tmp_path, decision):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_test_git_repo(repo)
+    create_integration_branch(repo, "swarm/trial")
+    root = tmp_path / "runs" / "trial"
+    root.mkdir(parents=True)
+    (root / "manifest.json").write_text(json.dumps({"target_repo": str(repo), "goal": "Multiply"}))
+    rec = _seed_verified_readiness(repo, root, "trial")
+    manager = ApprovalManager(swarm_dir=tmp_path)
+    inspection = manager.finalize("trial")
+    assert inspection["owner_record"] is None
+    assert not inspection["spec_approved"] and not inspection["design_approved"]
+    manifest = root / "manifest.json"
+    original = manifest.read_text()
+    manifest.write_text(json.dumps({**json.loads(original), "config_snapshot": {"enabled_roles": ["pm", "architect"]}}))
+    assert manager.finalize("trial")["state"] == "blocked"
+    manifest.write_text(original)
+    with pytest.raises(ApprovalError):
+        manager.finalize("trial", decision, rec.base_sha, "Add tests")
+    manager.finalize("trial", decision, rec.candidate_sha, "Add tests")
+    with pytest.raises(ApprovalError):
+        manager.finalize("trial", decision, rec.candidate_sha, "Add tests")
+    if decision == "request-changes":
+        assert "Add tests" in (root / "REVISION.md").read_text()
+        with pytest.raises(ApprovalError):
+            manager.approve_run("trial", risk_decision="accepted")
+    else:
+        assert json.loads((root / "ACCEPTED").read_text())["candidate_sha"] == rec.candidate_sha
+    assert subprocess.check_output(["git", "rev-parse", "main"], cwd=repo, text=True).strip() == rec.base_sha
+
+
+def test_local_research_pins_document_revision(tmp_path):
+    from devswarm.research.local import research_docs
+
+    init_test_git_repo(tmp_path)
+    doc = tmp_path / "README.md"
+    doc.write_text("Calculator requirements\nMultiply negative numbers")
+    subprocess.run(["git", "add", "README.md"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "docs"], cwd=tmp_path, check=True, capture_output=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    doc.write_text("Multiply private draft")
+    result = research_docs(tmp_path, base, "Multiply numbers")
+    assert "README.md:2 | Multiply negative numbers" in result
+    assert "private" not in result

@@ -196,3 +196,13 @@ def test_execute_run_catches_security_policy_violation(tmp_path: Path, monkeypat
     assert "run_failed" in events_path.read_text(encoding="utf-8")
 
 
+
+
+def test_stop_blocks_replanning_before_provider_call(tmp_path):
+    from devswarm.platform.guards import KillSwitch, KillSwitchTriggered
+
+    switch = KillSwitch(tmp_path / "STOP")
+    switch.trigger("pause for review")
+    orch = SimpleNamespace(kill_switch=switch, mock_mode=False)
+    with pytest.raises(KillSwitchTriggered):
+        asyncio.run(DevOrchestrator._try_auto_replan(orch, SimpleNamespace(id="board"), "loop"))

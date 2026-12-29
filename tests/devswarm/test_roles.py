@@ -101,7 +101,7 @@ def test_role_provider_bindings() -> None:
 
     be_prov, be_mod, _, _, _ = reg.get_role_binding("backend")
     assert be_prov.name == "openrouter"
-    assert be_mod.startswith("deepseek/deepseek-v4.1-flash")
+    assert be_mod == "deepseek/deepseek-v4.1-flash-1214"
 
     fe_prov, fe_mod, _, _, _ = reg.get_role_binding("frontend")
     assert fe_prov.name == "openrouter"
@@ -109,7 +109,7 @@ def test_role_provider_bindings() -> None:
 
     test_prov, test_mod, _, _, _ = reg.get_role_binding("tester")
     assert test_prov.name == "openrouter"
-    assert test_mod.startswith("deepseek/deepseek-v4.1-flash")
+    assert test_mod == "deepseek/deepseek-v4.1-flash-1214"
 
     rev_prov, rev_mod, _, _, _ = reg.get_role_binding("reviewer")
     assert rev_prov.name == "openrouter"

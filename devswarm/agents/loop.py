@@ -287,6 +287,12 @@ async def run_agent_loop(
         f"Acceptance Criteria:\n" + "\n".join(f"- {c}" for c in acceptance_criteria) + "\n\n"
         "Begin work. Read necessary files, implement code or tests, verify your changes, and call finish_task."
     )
+    if cloud_gateway is not None:
+        user_instructions += (
+            "\nUse short, scoped edit_file changes for existing code. Read only the relevant "
+            "ranges. Preserve existing form attributes, routes, validation, tests and warnings. "
+            "Reuse existing test fixtures. Never replace a full file to change one section."
+        )
     context.add_user(user_instructions)
 
     loop_detector = LoopDetector(threshold=3)
@@ -491,8 +497,8 @@ async def run_agent_loop(
             # Check loop detector for runaway repeated tool calls
             loop_detector.record(tc.name, tc.arguments)
             if loop_detector.is_looping():
-                logger.error("Loop detector triggered: 3 consecutive calls to %s with %s", tc.name, tc.arguments)
-                event_log.emit("loop_detected", task_id=task_id, role=role_spec.name, args={"tool": tc.name, "arguments": tc.arguments})
+                logger.error("Loop detector triggered: 3 consecutive calls to %s", tc.name)
+                event_log.emit("loop_detected", task_id=task_id, role=role_spec.name, args={"tool": tc.name})
                 return TaskExecutionResult(
                     success=False,
                     summary="Task aborted due to repetitive tool call loop",

@@ -218,3 +218,95 @@ The owner authorized a push of `codex/devswarm-readiness` and CI fixes only. No 
 Verification used disposable Git fixtures, offline wheels and mock providers. Eleven focused cases failed before correction and passed after it. The intermediate suite passed 282 tests. After review and additional fixes, `python -m pip install -e .`, `devswarm --help`, `devswarm config validate` (five files), `devswarm providers doctor --mock` and `python -m pytest -q -rs` passed (286 passed in 45.41s, zero failures or skips). `python scripts/check_lint.py` reported 402 existing findings and zero new. `git diff --check` passed.
 
 **Decision — GO for PR checks only.** GitHub operations authorized. No live provider calls or model spend. No Docker or live provider qualification. Release evidence is unsigned. The c0748fd local archives predate these fixes. Rebuild and verify from the selected commit before any release. Merge and publication remain pending owner authorization.
+
+## DS-060–063 · Post-merge rebuild
+
+**COMPLETE locally. Publication DEFERRED.** The owner approved merging [PR #1](https://github.com/thatcharoent-cloud/devswarm_se/pull/1) and rebuilding only. Merge e448ded3424d2284b63626cf80d7bfb4ac5c692a on main has the same tree as ead481d. This supersedes c0748fd for release consideration. This ledger entry follows the build and is outside the candidate.
+
+- AC-060 PASS. Clean local clone, Python 3.13, offline dependencies. Configuration, mock doctor, pip check and compileall passed. Ruff reported 402 existing findings, zero new. `python -m pytest -q -rs` passed 286 in 43.71s with zero failures or skips. [Post-merge CI](https://github.com/thatcharoent-cloud/devswarm_se/actions/runs/52358126703) passed 286 on each of Python 3.11 and 3.13.
+- AC-061 PASS. `python -m build`, strict Twine checks, scripts/check_dist.py (69 wheel and 74 source files), archive path and secret pattern scans, SHA256SUMS and scripts/smoke_wheel.py passed. Fresh external installation passed three demo tests. Local wheel SHA-256 a50d5952120b296835ee04feee335e0aed4fbd7825d33653ff69db1d84636c45 and source SHA-256 1ec5b1ca1d367f99c1b4bc5b94e402e423841c757c691c54c2d021d94f4c543b.
+- AC-062 PASS locally. The release provenance, stage-and-rollback and dry-run promote commands passed. Rollback took 0.6334s against 10s. Commit, artifact and SBOM digests verified. Files in ignored `dist/0.3.0rc1-e448ded/` include both archives, SHA256SUMS and verification.json. Evidence JSON contains local paths. CI wheels differ in digest. Preserve the local bytes. Evidence is unsigned.
+- AC-063 PASS. No tag, publication, deployment, live provider calls or model charges. No Docker or browser qualification. Review release notes against the merged fixes and obtain separate publication approval before distribution.
+
+## DS-063 · GitHub prerelease COMPLETE
+
+Owner authorized [v0.3.0rc1](https://github.com/thatcharoent-cloud/devswarm_se/releases/tag/v0.3.0rc1) on GitHub only. Published 2026-12-28 18:39 UTC. Public tag resolved to e448ded3424d2284b63626cf80d7bfb4ac5c692a. GitHub marked the release as a prerelease. The release body and attached RELEASE_NOTES.md include the merged fixes. Anonymous downloads of all four attachments matched local bytes and GitHub SHA-256 digests. Running `shasum -a 256 -c SHA256SUMS` in a temporary download directory passed for both packages. Local verification.json records the four hashes. Unsigned. No PyPI upload, deployment or outreach. Genuine adoption remains unverified.
+
+## Workflow through owner finalization — local development only
+
+- WF-01 COMPLETE for local research. devswarm/research/local.py and devswarm/dev_orchestrator.py rank base-revision Markdown and supply cited context to eligible planning calls. Trial found README.md lines 1–3. External research remains opt-in and untested.
+- WF-02 COMPLETE for local CLI decisions. main.py, devswarm/approval.py, devswarm/platform/readiness.py, tests/devswarm/test_approval.py and README.md cover inspection, SHA-bound acceptance without merge, revision briefs and blocked approvals. Corrected skipped-stage reporting and missing required planning artifacts. Change requests require a new run. No authenticated multi-user identity service.
+- WF-03 COMPLETE for scripted trial only. examples/checksum_trial/trial.py against the published 0.3.0rc1 local asset copies produced ee68901800ccc6f4761d35664a4462517efdcda6. Real pytest and seven CLI cases passed. Worker and reviewer responses scripted. PM, design and independent model QA omitted. No owner decision or merge. Local trial run_20261228T191004819632Z. Inspect handoff.json before deciding.
+- WF-04 BLOCKED for autonomous live validation. Need authorized inference, isolated execution and actual human specification and architecture approvals before full team validation. No provider requests or expenditure. No push or release.
+
+Disposable offline checkout. python -m pytest -q -rs passed 289 tests in 43.21s after review fixes. python scripts/check_lint.py reported 402 existing and zero new. python -m build and python scripts/check_dist.py verified 70 wheel and 75 source files before the final README addition. These are development builds only. No commit for these changes.
+
+### WF-04 — Historical notes from the first Boardwalk trial
+
+OpenRouter authorized for the disposable project with a $5 ceiling. Colima profile devswarm, Docker non-root mount and isolated browser smoke passed. Live DeepSeek V3.2 PM used base README excerpts. Six criteria drafted. Key usage delta $0.00084552. No live web search or app tests. See [the case study](BOARDWALK.md). Run run_20261228T192534645260Z paused at mandatory spec approval. Next obtain owner decision before approve-spec and resume in the same isolated launcher, model and Docker profile. Include same-origin protection in design review. No release authorized.
+
+WF-04 continued. The owner approved the Boardwalk specification and defaults. Gate 1 recorded 19:41:39 UTC. Live architect finished 19:44:56 UTC. Reviewed design in the same launcher under artifacts/architecture.md and architecture.json. Original draft preserved separately. Mandatory field limits, Host and Origin enforcement and independent QA ownership corrected. Schema and contract syntax passed, approved spec hashes unchanged and app diff empty. Trial usage $0.003399600. Gate 2 pending owner architecture approval. Next use approve-design only after authorization and resume for test-first QA. See trial TIMELINE.md.
+
+WF-04 · Boardwalk finalized for human review, pending owner decision. Architecture approved 19:47:12 UTC. Live OpenRouter trial with coordinator QA, planning, backend and documentation corrections. See ignored dist/boardwalk-15b818f/TIMELINE.md. SHA 15b818fe1f62d4c94386a7a70596d7ad2b3487c4, 30 tests passed, 6/6 required criteria passed, zero waivers. Optional lint failed. Final reviewer output failed schema validation, NEEDS_HUMAN. No acceptance, default-branch merge, push or release. Use finalize to inspect. DevSwarm corrections in agents/qa_schema.py, agents/context.py, agents/loop.py, providers/openai_adapter.py and dev_orchestrator.py cover fixture errors, history size, malformed calls, logging and stop handling. 293 tests passed before history correction, then 5 context tests passed. No claim of fully autonomous execution.
+
+### Boardwalk revision • 2026-12-28
+
+- UX-1 COMPLETE. The owner requested changes on 15b818f. Product mode in
+  devswarm/research/product.py, pipeline.py and dev_orchestrator.py freezes
+  public notes and generates a comparison before spec approval. The live PM
+  compared Linear, Trello and Notion. Source discovery was manual.
+- UX-2 IN_PROGRESS. devswarm/product_review.py, dev_orchestrator.py and
+  platform/readiness.py add a required E2E check and bind local render evidence
+  to the candidate. Docker evaluate_product on the original UI passed both
+  widths. This is a baseline only. README.md documents scope and setup.
+  Disposable snapshot verification with python -m pytest -q -rs passed 299
+  tests. After a lint-only test fix, python -m pytest -q
+  tests/devswarm/test_product_review.py passed 5 and python scripts/check_lint.py
+  reported 401 existing findings, zero new. Changes remain local.
+- UX-3 BLOCKED at Gate 1 for run_20261228T221137922727Z in the revision
+  launcher. Next obtain owner approval of the revised spec, then resume for
+  architecture approval. Development, populated-board interaction checks,
+  visual review and final acceptance remain outstanding. No release.
+
+### Boardwalk revision • 2026-12-29 UTC
+
+- UX-2 COMPLETE for the Boardwalk pilot. Owner approved the revised specification
+  and architecture. The product gate checked 390 and 1440px in Docker, with
+  additional interaction tests at 375px. Screenshots remain local.
+- UX-3 IN_PROGRESS pending human acceptance. Run run_20261228T221137922727Z
+  on the isolated revision launcher reached finalize at
+  405301806f93dd146ae65eabc01f69d03e4daa25. The AI produced the dashboard.
+  Coordinator assistance repaired QA imports and skipped checks, scoped the
+  generation and completed remaining edits after output and payload limits.
+  Browser limits and form identifiers restored after review. Independent
+  git archive plus Docker python -m pytest -q --tb=short passed 39 tests.
+  DevSwarm finalize reported 6/6 criteria, no blockers, APPROVE. The AI
+  reviewer saw a truncated diff. Search and filtering were checked separately.
+  The owner tests the preview on port 8081 before deciding. No merge or release.
+- MODEL-1 COMPLETE. Updated active DeepSeek OpenRouter selections in config/
+  and devswarm/default_config/, reviewer.py and tests/devswarm/test_roles.py.
+  All nine trial role mappings use deepseek/deepseek-v4.1-flash-1214.
+  Increased review output allowance for this model after empty responses.
+  Old provider catalog entries remain available for compatibility. In a clean
+  disposable snapshot python -m pytest -q -rs passed 299, python scripts/check_lint.py
+  reported 401 existing findings and zero new. Local changes uncommitted.
+
+### Boardwalk acceptance and recovery • 2026-12-29 UTC
+
+- UX-3 COMPLETE. Owner accepted 405301806f93dd146ae65eabc01f69d03e4daa25
+  with devswarm finalize run_20261228T221137922727Z accept --candidate
+  405301806f93dd146ae65eabc01f69d03e4daa25. ACCEPTED recorded. The isolated
+  main branch stayed at ed9f40e. No publication.
+- REC-1 COMPLETE. devswarm/platform/outbound_filter.py and agents/loop.py
+  implement budgeted length retries, history compaction and scoped edit guidance.
+- REC-2 COMPLETE. devswarm/pipeline.py, agents/qa_schema.py and dev_orchestrator.py
+  add interface discovery, failed draft cleanup, skip checks and plan repair guidance.
+- REC-3 COMPLETE. devswarm/reviewer.py expands diff coverage and requires human
+  review when shortened. The accepted Boardwalk diff measured 37,639 serialized bytes.
+- REC-1 through REC-3 verification in disposable snapshots with disabled live
+  providers: python -m pytest -q -rs passed 308. After explicit check=False
+  for the expected failing pytest subprocess, python -m pytest -q
+  tests/devswarm/test_run_recovery.py passed 9. python scripts/check_lint.py
+  reported 400 existing findings and zero new. See docs/OPERATIONS_RUNBOOK.md.
+  Local changes uncommitted. No paid replay. A future live trial should measure
+  remaining interventions. Invalid plans and exhausted budgets can still block.

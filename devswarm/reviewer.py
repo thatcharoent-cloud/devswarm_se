@@ -124,7 +124,7 @@ class SwarmReviewer:
         budget: SwarmBudget | None = None,
         event_log: EventLog | None = None,
         reviewer_model: str | None = None,
-        default_model: str = "deepseek/deepseek-v4.1-flash",
+        default_model: str = "deepseek/deepseek-v4.1-flash-1214",
         num_ctx: int = 16384,
         cloud_gateway: Any = None,
         run_id: str = "",
@@ -200,8 +200,18 @@ class SwarmReviewer:
         diff = self.get_diff(base_commit, integration_branch) if integration_branch else ""
         if diff_files is None:
             diff_files = self._extract_diff_files(diff)
-        if len(diff) > 14000:
-            diff = diff[:14000] + "\n... [Diff truncated to 14,000 chars for review]"
+        # Reserve space for prompts and evidence, accounting for UTF-8 and
+        # JSON escaping. Never silently approve an unexamined tail.
+        gateway_filter = getattr(self.cloud_gateway, "outbound_filter", None)
+        cap = getattr(gateway_filter, "max_payload_bytes", 65536)
+        limit = min(42000, max(0, cap - 16000)) if self.provider else 14000
+        incomplete_diff = len(json.dumps(diff, ensure_ascii=False).encode()) > limit
+        if incomplete_diff:
+            # Escaped non-ASCII and control characters can span several bytes.
+            end = limit
+            while end and len(json.dumps(diff[:end], ensure_ascii=False).encode()) > limit:
+                end //= 2
+            diff = diff[:end] + "\n[Incomplete diff: manual inspection required]"
 
         tasks_text = "\n".join(
             f"- [{t.get('id', '')}] ({t.get('role', '')}): {t.get('title', '')} -> {t.get('result_summary') or t.get('summary', 'Done')}"
@@ -293,6 +303,11 @@ class SwarmReviewer:
                 confidence_score=0.7,
             )
 
+        if incomplete_diff:
+            report.concerns.append("Diff exceeds review capacity. Inspect the complete changes manually.")
+            if report.verdict == "APPROVE":
+                report.verdict = "NEEDS_HUMAN"
+
         # Merge verified inline findings & preserve ranking metadata
         if verified_findings:
             merged_findings, extra_dropped = deduplicate_and_rank_findings(
@@ -344,6 +359,10 @@ class SwarmReviewer:
     ) -> Any:
         """Unified provider/Ollama chat wrapper with CloudGateway enforcement and token budget recording."""
         if self.provider:
+            # Flash counts reasoning against the output allowance. A small
+            # review schema can otherwise exhaust the limit before emitting JSON.
+            if self.reviewer_model == "deepseek/deepseek-v4.1-flash-1214":
+                max_tokens = max(max_tokens, 12288)
             messages = [
                 ChatMessage(role="system", content=system_prompt),
                 ChatMessage(role="user", content=user_content),
@@ -434,7 +453,7 @@ class SwarmReviewer:
             + (f"Spec Summary: {spec_summary[:1000]}\n" if spec_summary else "")
             + (f"REVIEW.md Policy:\n{review_rules[:1000]}\n" if review_rules else "")
             + f"Quality Gates: {gate_summary}\n\n"
-            + f"Diff:\n```diff\n{diff[:12000]}\n```\n"
+            + f"Diff:\n```diff\n{diff}\n```\n"
             + "Output JSON with 'findings' list (empty list if clean)."
         )
         schema = FinderFindingsList.model_json_schema()
@@ -474,7 +493,7 @@ class SwarmReviewer:
             (f"REVIEW.md Policy:\n{review_rules[:1000]}\n\n" if review_rules else "")
             + f"Quality Gates: {gate_summary}\n\n"
             + f"Candidate Findings:\n{indexed}\n\n"
-            + f"Diff:\n```diff\n{diff[:12000]}\n```\n\n"
+            + f"Diff:\n```diff\n{diff}\n```\n\n"
             + "Return JSON matching VerifierVerdict with exact 0-based 'confirmed_indices'."
         )
         try:
